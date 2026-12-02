@@ -34,6 +34,7 @@ PROCESSING = os.environ.get("MFYN_PROCESSING", "")
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "mfyn-intake"
 CLIENT_FILE = APP_DIR / "client_secret.json"
 TOKEN_FILE = APP_DIR / "token.json"
+YOUTUBE_TOKEN_FILE = APP_DIR / "youtube_token.json"   # the YouTube sign-in, kept apart (docs/youtube-playlist.md)
 LOG_FILE = APP_DIR / "acquire.log"
 REELS_LOG_FILE = APP_DIR / "reels.log"
 STORIES_LOG_FILE = APP_DIR / "stories.log"

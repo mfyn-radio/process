@@ -118,19 +118,27 @@ One time, before the first run:
 2. mfyn@ needs a YouTube channel, and YouTube must be turned on for
    nothingflatdigital.com in the Google Admin console (**Apps → Additional
    Google services → YouTube**).
-3. Sign in again on the PC, to add the YouTube permission:
-   `python -m intake.acquire --setup %APPDATA%\mfyn-intake\client_secret.json`,
-   choosing mfyn@. If mfyn@ has more than one channel, Google asks which one:
-   choose MFYN's.
+3. Sign in to YouTube on the PC. In Command Prompt:
+   ```
+   cd C:\Users\admin\mfyn-process
+   python -m intake.playlist --setup
+   ```
+   Choose mfyn@ in the browser. If mfyn@ has more than one channel, Google
+   asks which one: choose MFYN's. The run prints the channel's name.
 
-Until then the run stops with `not signed in to Google with YouTube`, and the
-rest of Make Episode Content carries on.
+   This is a sign-in of its own (`youtube_token.json`), apart from the main one
+   (`token.json`), because Google won't give the YouTube permission in the same
+   sign-in as the Drive one ("scopes that cannot be requested together"). The
+   main sign-in doesn't change.
+
+Until then the run stops with `not signed in to YouTube`, and the rest of Make
+Episode Content carries on.
 
 ## Troubleshooting
 
 | Message | What to do |
 |---|---|
-| `not signed in to Google with YouTube` | Do [Setting it up](#setting-it-up), step 3 (and steps 1 and 2 if not done) |
+| `not signed in to YouTube` | Do [Setting it up](#setting-it-up), step 3 (and steps 1 and 2 if not done) |
 | `No Reaper project … found` | The episode folder needs its `.rpp`, named starting with the air date like `20261105_…` (or be the only `.rpp` there) |
 | `YouTube search for … failed` | Usually the daily quota (it resets at 09:00 Amsterdam time). Delete that episode's rows and run again tomorrow |
 | `Couldn't pick videos for …` | Claude Code failed for that artist; their rows say `none found`. Fill in links by hand, or delete the episode's rows and run again |

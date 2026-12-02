@@ -292,3 +292,13 @@ def test_description_has_no_angle_brackets(tmp_path):
     ep = episode.Episode(tmp_path, datetime.date(2026, 11, 5), "x")
     rows = [{"Use": "yes", "Artist": "<A>", "Bandcamp": ""}]
     assert "<" not in playlist.description(ep, rows)
+
+
+def test_youtube_has_its_own_sign_in(tmp_path, monkeypatch):
+    import pytest
+    from intake import google_auth
+    # Google refuses youtube together with drive.file, so the main sign-in never asks for it.
+    assert google_auth.YOUTUBE not in google_auth.SCOPES
+    monkeypatch.setattr(config, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
+    with pytest.raises(SystemExit, match="python -m intake.playlist --setup"):
+        google_auth.youtube_credentials()
