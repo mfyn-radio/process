@@ -45,6 +45,42 @@ def air_date(folder):
         return None
 
 
+UNDATED = re.compile(r"^(\d{4})_(" + "|".join(MONTHS) + r")$", re.IGNORECASE)
+
+
+def month_of(folder):
+    """(year, month) of an undated Workspace folder (2026_December), or None."""
+    m = UNDATED.match(folder.name)
+    if not m:
+        return None
+    return int(m.group(1)), [x.casefold() for x in MONTHS].index(m.group(2).casefold()) + 1
+
+
+def undated(work_dir, archive_dir):
+    """Undated Workspace folders whose month has no episode in the archive yet, oldest first."""
+    if not work_dir.is_dir():
+        return []
+    archived = {(e.air_date.year, e.air_date.month) for e in episode.all_in(archive_dir)} \
+        if archive_dir.is_dir() else set()
+    found = [(month_of(p), p) for p in work_dir.iterdir() if p.is_dir()]
+    return [p for ym, p in sorted((ym, p) for ym, p in found if ym and ym not in archived)]
+
+
+def ask_day(folder, ask, say=print):
+    """Ask which day an undated folder's episode airs. None if skipped."""
+    year, month = month_of(folder)
+    for _ in range(3):
+        answer = ask(f"\n{folder.name} has no air day yet. Which day of {MONTHS[month - 1]} does it air? "
+                     "(Enter to skip archiving) ").strip()
+        if not answer:
+            return None
+        try:
+            return datetime.date(year, month, int(answer))
+        except ValueError:
+            say(f"{answer!r} isn't a day in {MONTHS[month - 1]} {year}.")
+    return None
+
+
 def pending(work_dir, archive_dir):
     """Workspace folders with an air date that the archive doesn't have yet, oldest first."""
     if not work_dir.is_dir():
@@ -89,17 +125,21 @@ def offer(ask=input, say=print, run=None, work_dir=None, archive_dir=None, remov
     archive_dir = archive_dir or config.SHOW_ARCHIVE_DIR
     remove_local = config.ARCHIVE_REMOVE_LOCAL if remove_local is None else remove_local
     ready = pending(work_dir, archive_dir)
-    if not ready:
-        undated = [p.name for p in work_dir.iterdir() if p.is_dir() and re.fullmatch(r"\d{4}_[A-Za-z]+", p.name)] \
-            if work_dir.is_dir() else []
-        if undated:
-            say(f"Not archiving {', '.join(undated)}: add the air day to the folder name first (like 2026_December_3).")
-        return None
-    src = ready[-1]
-    day = air_date(src)
-    answer = ask(f"\nArchive {src.name} (airs {day:%A %d %B %Y}) to MFYN_Show_Archive? [Y/n] ")
-    if answer.strip().lower() not in ("", "y", "yes"):
-        return None
+    if ready:
+        src = ready[-1]
+        day = air_date(src)
+        answer = ask(f"\nArchive {src.name} (airs {day:%A %d %B %Y}) to MFYN_Show_Archive? [Y/n] ")
+        if answer.strip().lower() not in ("", "y", "yes"):
+            return None
+    else:
+        waiting = undated(work_dir, archive_dir)
+        if not waiting:
+            return None
+        src = waiting[-1]
+        day = ask_day(src, ask, say)
+        if day is None:
+            say(f"Not archiving {src.name}.")
+            return None
     name = ""
     while not name.strip():
         name = ask("Episode name (the archive folder is "
