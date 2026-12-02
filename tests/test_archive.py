@@ -61,14 +61,25 @@ def test_never_overwrites_and_says_no(tmp_path):
     assert (arch / "3_12_2026- Name" / "keep.txt").read_text() == "mine"
 
 
-def test_no_means_nothing_happens_and_undated_folders_are_pointed_out(tmp_path):
+def test_no_means_nothing_happens(tmp_path):
     work, arch = workspace(tmp_path)
     assert archive.offer(ask=lambda q: "n", say=lambda *a: None, work_dir=work, archive_dir=arch) is None
     assert list(arch.iterdir()) == []
+
+
+def test_undated_folder_asks_for_the_air_day(tmp_path):
+    work, arch = workspace(tmp_path)
     (work / "2026_December_3").rename(work / "2026_December")
     said = []
-    assert archive.offer(ask=lambda q: pytest.fail("asked"), say=said.append, work_dir=work, archive_dir=arch) is None
-    assert "add the air day" in said[0]
+    assert archive.offer(ask=lambda q: "", say=said.append, work_dir=work, archive_dir=arch) is None
+    assert "Not archiving 2026_December" in said[0] and list(arch.iterdir()) == []
+    answers = iter(["40", "3", "End of Year"])     # a bad day is asked again
+    ep = archive.offer(ask=lambda q: next(answers), say=lambda *a: None, work_dir=work, archive_dir=arch,
+                       remove_local=False)
+    assert ep.folder == arch / "3_12_2026- End of Year" and len(ep.tracks()) == 1
+    # Its month is in the archive now, so it isn't offered again.
+    assert archive.offer(ask=lambda q: pytest.fail("asked"), say=lambda *a: None,
+                         work_dir=work, archive_dir=arch) is None
 
 
 def test_make_episode_content_archives_first_and_works_on_that_episode(tmp_path, monkeypatch):

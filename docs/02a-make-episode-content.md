@@ -47,7 +47,8 @@ stop the others; the summary at the end lists each one as ok or FAILED.
    (`.reapeaks`, `.rpp-bak`, `Backups`), and checks each file's size. It never
    overwrites an archive folder. The Workspace folder stays unless
    `ARCHIVE_REMOVE_LOCAL` is set in `intake/config.py`. A folder without a day
-   (`2026_December`) is skipped with a reminder to add it. The rest of the run
+   (`2026_December`) whose month isn't in the archive yet is offered too: it
+   asks which day of the month the episode airs (Enter skips archiving). The rest of the run
    works on the episode it just archived. `--no-archive` skips this step, and
    `python -m intake.archive` runs it on its own.
 1. **Find the episode:** the newest one in `MFYN_Show_Archive`, going by the

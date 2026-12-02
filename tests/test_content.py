@@ -54,7 +54,8 @@ def setup(tmp_path, monkeypatch):
     for name, value in [("SHOW_ARCHIVE_DIR", archive), ("LIBRARY_DIR", lib), ("POSTS_DIR", tmp_path / "posts"),
                         ("STORIES_DIR", tmp_path / "stories"), ("PROCESSING", str(fake)),
                         ("APP_DIR", tmp_path / "app"), ("CONTENT_LOG_FILE", tmp_path / "app" / "content.log"),
-                        ("TOKEN_FILE", tmp_path / "app" / "missing-token.json")]:
+                        ("TOKEN_FILE", tmp_path / "app" / "missing-token.json"),
+                        ("WORK_DIR", tmp_path / "workspace")]:
         monkeypatch.setattr(config, name, value)
     # The YouTube playlist needs Google and YouTube; it has its own tests (test_playlist.py).
     from intake import playlist
