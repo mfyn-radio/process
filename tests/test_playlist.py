@@ -78,6 +78,7 @@ RPP = '''<REAPER_PROJECT 0.1 "7.0"
 
 
 def make_episode(tmp_path, monkeypatch):
+    monkeypatch.setattr(playlist.time, "sleep", lambda s: None)
     archive, lib = tmp_path / "archive", tmp_path / "library"
     folder = archive / "5_11_2026-Normal Show-Skramish"
     (folder / "Tracks").mkdir(parents=True)
@@ -294,3 +295,77 @@ def test_youtube_has_its_own_sign_in(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
     with pytest.raises(SystemExit, match="python -m intake.playlist --setup"):
         google_auth.youtube_credentials()
+
+
+def test_build_shows_project_name_is_found(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    (ep.folder / "20261105_Music_For_Your_Neighbors-Skramz-ish.rpp").rename(ep.folder / "2026_November.rpp")
+    (ep.folder / "other.rpp").write_text("<REAPER_PROJECT\n>\n")
+    assert reaper.project_for(ep).name == "2026_November.rpp"
+
+
+class HttpErr(Exception):
+    def __init__(self, status, reason=""):
+        super().__init__(f"HttpError {status} {reason}")
+        self.resp = types.SimpleNamespace(status=status)
+        self.error_details = [{"reason": reason}]
+
+
+def test_passing_errors_are_retried_and_gone_videos_left_out(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    yt = FakeYouTube(LIBRARY)
+    real = yt.playlistItems
+    hiccups = {"fullsetsk01": 2}          # the first video is aborted twice (409), then goes in
+
+    def items():
+        ns = real()
+
+        def insert(part, body):
+            vid = body["snippet"]["resourceId"]["videoId"]
+            if hiccups.get(vid):
+                hiccups[vid] -= 1
+                def boom():
+                    raise HttpErr(409, "SERVICE_UNAVAILABLE")
+                return Call(boom)
+            if vid == "topicskimp1":            # made private since the search
+                def gone():
+                    raise HttpErr(404, "videoNotFound")
+                return Call(gone)
+            return ns.insert(part, body)
+        return types.SimpleNamespace(insert=insert)
+    yt.playlistItems = items
+    ok, summary = run_for(ep, Catalog(), yt)
+    assert ok, summary
+    assert yt.items == ["fullsetsk01", "liveskimp01", "topicjulia1"]
+    assert "3 video(s)" in summary and "1 left out" in summary
+    state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
+    assert state["skipped"] == ["topicskimp1"]
+    ok, summary = run_for(ep, Catalog(), yt)
+    assert summary.startswith("already made")
+
+
+def test_quota_stops_the_run(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    yt = FakeYouTube(LIBRARY)
+
+    def items():
+        def insert(part, body):
+            def boom():
+                raise HttpErr(403, "quotaExceeded")
+            return Call(boom)
+        return types.SimpleNamespace(insert=insert)
+    yt.playlistItems = items
+    ok, summary = run_for(ep, Catalog(), yt)
+    assert not ok and "then stopped" in summary
+
+
+def test_cover_is_set_on_a_later_run_if_the_first_stopped_early(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    (ep.folder / "MFYN_tracklist_03.png").write_bytes(b"png")
+    yt = FakeYouTube(LIBRARY)
+    yt.fail_after = 0
+    ok, _ = run_for(ep, Catalog(), yt)
+    assert not ok and not any(c[0] == "image" for c in yt.calls)
+    yt.fail_after = None
+    ok, _ = run_for(ep, Catalog(), yt)
+    assert ok and any(c[0] == "image" for c in yt.calls)

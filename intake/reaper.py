@@ -32,10 +32,12 @@ class Play:
 
 
 def project_for(ep):
-    """The episode's Reaper project: the .rpp whose name starts with the air
-    date (20261105_...), else the only .rpp in the folder, else None."""
+    """The episode's Reaper project: the newest .rpp whose name starts with
+    the air date (20261105_...) or Build Show's month name (2026_December...),
+    else the only .rpp in the folder, else None."""
     projects = sorted(p for p in ep.folder.glob("*.rpp") if p.is_file())
-    dated = [p for p in projects if p.name.startswith(f"{ep.air_date:%Y%m%d}")]
+    starts = (f"{ep.air_date:%Y%m%d}", f"{ep.air_date:%Y_%B}".casefold())
+    dated = [p for p in projects if p.name.casefold().startswith(starts)]
     if dated:
         return max(dated, key=lambda p: p.stat().st_mtime)
     return projects[0] if len(projects) == 1 else None

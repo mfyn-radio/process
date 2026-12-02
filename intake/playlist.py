@@ -31,6 +31,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from . import archive_cover, config, episode, flyer, google_auth, reaper, reels, runlog
 
@@ -329,11 +330,41 @@ def save(path, state):
     path.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def create(ep, state, youtube, number, path):
+RETRY_STATUSES = (409, 500, 502, 503, 504)   # YouTube's "operation was aborted" and server hiccups
+RETRY_WAITS = (2, 5, 10, 20, 40)             # seconds between tries
+
+
+def _status(e):
+    return getattr(getattr(e, "resp", None), "status", None)
+
+
+def _reason(e):
+    try:
+        return e.error_details[0].get("reason", "") if e.error_details else ""
+    except Exception:
+        return ""
+
+
+def insert_item(youtube, playlist_id, vid, sleep=None):
+    """Add one video, retrying YouTube's passing errors (409 "operation was
+    aborted", 5xx). Other errors are raised."""
+    sleep = sleep or time.sleep
+    for wait in RETRY_WAITS + (None,):
+        try:
+            return youtube.playlistItems().insert(part="snippet", body={"snippet": {
+                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}).execute()
+        except Exception as e:
+            if wait is None or _status(e) not in RETRY_STATUSES:
+                raise
+            log.info("YouTube said %s for %s; trying again in %d s.", _status(e), vid, wait)
+            sleep(wait)
+
+
+def create(ep, state, youtube, number, path, sleep=None):
     """Make the playlist if it isn't made yet, then add every planned video
     that hasn't been added before. Returns (ok, summary)."""
-    new = not state["playlist"]
-    if new:
+    sleep = sleep or time.sleep
+    if not state["playlist"]:
         made = youtube.playlists().insert(part="snippet,status", body={
             "snippet": {"title": title(ep, number), "description": description(ep, state)},
             "status": {"privacyStatus": config.PLAYLIST_PRIVACY},
@@ -341,32 +372,46 @@ def create(ep, state, youtube, number, path):
         state["playlist"] = f"https://www.youtube.com/playlist?list={made['id']}"
         save(path, state)        # straight away, so a later run never makes a second playlist
         log.info("Made the playlist %s", state["playlist"])
+        sleep(3)                 # a brand-new playlist often refuses items for a moment
     playlist_id = playlist_id_from(state["playlist"])
+    state.setdefault("skipped", [])
     added = 0
     for vid in state["planned"]:
-        if vid in state["added"]:
+        if vid in state["added"] or vid in state["skipped"]:
             continue
         try:
-            youtube.playlistItems().insert(part="snippet", body={"snippet": {
-                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}).execute()
+            insert_item(youtube, playlist_id, vid, sleep)
         except Exception as e:
+            if _status(e) in (403, 404) and "quota" not in _reason(e).casefold() and "quota" not in str(e).casefold():
+                # e.g. the video was made private or removed since the search: leave it out, carry on.
+                log.warning("Left out %s: YouTube won't add it (%s).", vid, e)
+                state["skipped"].append(vid)
+                save(path, state)
+                continue
             log.error("Couldn't add %s to the playlist: %s. Run again later (tomorrow, if it's YouTube's daily "
                       "quota) to add the rest.", vid, e)
             return False, f"{state['playlist']}: {added} video(s) added, then stopped: {e}"
         state["added"].append(vid)
         save(path, state)
         added += 1
+        sleep(0.5)               # adding too fast is what YouTube aborts
     cover_note = ""
-    if new and number is not None:
+    if number is not None and not state.get("cover"):
         image = ep.folder / archive_cover.tracklist_name(number)
         if not image.exists():
             cover_note = f", no image ({image.name} isn't made yet)"
             log.warning("%s isn't in the episode folder, so the playlist has no image yet.", image.name)
-        elif not set_cover(youtube, playlist_id, image):
+        elif set_cover(youtube, playlist_id, image):
+            state["cover"] = image.name
+            save(path, state)
+        else:
+            state["cover"] = "failed"     # don't try again on every run; add it by hand
+            save(path, state)
             cover_note = ", image not set: add it by hand"
     found = sum(1 for t in state["tracks"] if t["options"])
-    return True, (f"{state['playlist']}: {len(state['planned'])} video(s) for {found} of "
-                  f"{len(state['tracks'])} track(s){cover_note}")
+    skipped = f", {len(state['skipped'])} left out" if state["skipped"] else ""
+    return True, (f"{state['playlist']}: {len(state['added'])} video(s) for {found} of "
+                  f"{len(state['tracks'])} track(s){skipped}{cover_note}")
 
 
 # --- The step --------------------------------------------------------------
@@ -402,14 +447,15 @@ def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_clau
     number = episode_number(ep)
     path = state_path(ep, number)
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-    if state and state.get("playlist") and all(v in state["added"] for v in state["planned"]):
+    if state and state.get("playlist") and all(v in state["added"] or v in state.get("skipped", [])
+                                                for v in state["planned"]):
         log.info("The playlist is already made: %s", state["playlist"])
         return True, f"already made: {state['playlist']}"
     if state is None:
         plays = reaper.running_order(ep)
         if not plays:
-            log.error("No Reaper project (.rpp named like %s_...) with tracks found in %s.",
-                      f"{ep.air_date:%Y%m%d}", ep.folder)
+            log.error("No Reaper project (.rpp named like %s_... or %s.rpp) with tracks found in %s.",
+                      f"{ep.air_date:%Y%m%d}", f"{ep.air_date:%Y_%B}", ep.folder)
             return False, "no running order: Reaper project not found"
         say(f"\nRunning order from the Reaper project: {len(plays)} track(s).")
         state = plan(ep, plays, youtube, cat, judge, say)
