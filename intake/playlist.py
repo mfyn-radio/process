@@ -7,22 +7,22 @@ playlist?". It also runs on its own:
     python -m intake.playlist --episode NAME   # the episode whose folder name contains NAME
     python -m intake.playlist --setup          # one time: sign in to MFYN's YouTube channel
 
-It works in two runs, so you can check the picks first:
+The running order comes from the episode's Reaper project (intake.reaper).
+For every track it searches YouTube, and Claude Code on the PC (`claude -p`)
+picks every video that is this song by this band, best first:
+  1. a live video on the band's own channel,
+  2. a live video by someone else (a fan, a venue),
+  3. the official track on YouTube Music (the "Artist - Topic" upload).
+It then makes the playlist straight away, private, as "MFYN - December 2026
+(draft)", with all of them in
+running order, each band's Bandcamp link in the description and the
+episode's MFYN_tracklist_NN.png as its image. You remove the videos you don't
+want on YouTube, then rename it and make it public when it's ready.
 
-1. **Propose.** The running order comes from the episode's Reaper project
-   (intake.reaper). For every track it looks on YouTube for, in this order:
-   1. a live video on the band's own channel,
-   2. a live video by someone else (a fan, a venue), held for your yes,
-   3. the official track on YouTube Music (the "Artist - Topic" upload).
-   Claude Code on the PC (`claude -p`) judges the search results. The proposal
-   goes in the Playlist entries table of the MFYN Catalog base, one record per track.
-2. **Create.** Once every row's Use is yes or no, the next run asks
-   "Create the YouTube playlist?" and makes it on MFYN's channel, with each
-   band's Bandcamp link in the description and the episode's
-   MFYN_tracklist_NN.png as its image. The playlist's link goes in the rows.
-
-Re-running is safe: an episode is only searched once, and a playlist that's
-already made is only topped up with what's missing. See docs/youtube-playlist.md.
+What was planned and added is kept in MFYN_playlist_NN.json in the episode
+folder. Re-running is safe: a finished playlist is left alone (so what you
+removed stays removed), and one that stopped partway (YouTube's daily quota)
+gets the rest. See docs/youtube-playlist.md.
 """
 import argparse
 import json
@@ -36,8 +36,7 @@ from . import archive_cover, config, episode, flyer, google_auth, reaper, reels,
 
 log = logging.getLogger("playlist")
 
-TIERS = {1: "1 band's own live", 2: "2 someone else's live", 3: "3 official track", 0: "none found"}
-YES, NO, ASK = "yes", "no", "ask"
+TIERS = {1: "band's own live", 2: "someone else's live", 3: "official track"}
 VIDEO_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
 
 PROMPT = """You're helping Music for Your Neighbors (MFYN), an independent radio show \
@@ -54,48 +53,51 @@ Candidate YouTube videos, from searches for the artist's live videos and for \
 each track (JSON):
 {candidates}
 
-For every numbered track, pick one candidate video, by this order of preference:
+For every numbered track, list every candidate video that is this song by this \
+band, best first, at most {most} per track, and give each a tier:
 1. A live video on the band's own YouTube channel.
 2. A live video by someone else: a fan, a venue, a festival, a live session channel.
 3. The official recording on YouTube Music: the upload by the "{artist} - Topic" \
-channel (its description says "Provided to YouTube by"), from the same album if \
-there's a choice.
+channel (its description says "Provided to YouTube by"). At most one of these, \
+from the same album if there's a choice.
 
 Rules:
-- Only pick videos from the candidates, by their id. Never make up an id.
+- Only use videos from the candidates, by their id. Never make up an id.
 - A full-set or multi-song live video counts for every track it contains. Match \
 the song in its title, or in a setlist or timestamps in its description. Give \
 the same id for each track it covers, and the start time (like 14:05) of the \
 song if the description gives one.
 - Live titles are messy ("Glitter // Stockholm 2025", "grindcore neck/birdwatching"). \
 A live video only counts for a track if that song is in it.
-- Check the channel is really the band's own before calling it tier 1: its name, \
-or links to the band's Bandcamp, website or Instagram. A name that only looks \
-alike is not enough; if it's likely but not certain, use tier 1 and set \
-confident to false.
+- Only call a channel the band's own (tier 1) if its name, or links to the \
+band's Bandcamp, website or Instagram, make it clear. Otherwise it's tier 2.
 - Other artists often share the name. Use the album, the genre and the Topic \
-channel to make sure it's this {artist}.
-- If nothing fits a track, give tier 0 and no id.
-- Set confident to false whenever you're unsure of the band, the song or the \
-channel. Keep note short: what the video is (event, year, who filmed it), or why \
-nothing fits."""
+channel to make sure it's this {artist}; leave out videos of a different band.
+- A track with nothing that fits gets no options.
+- Keep each note short: what the video is (event, year, who filmed it)."""
 
 SCHEMA = {
     "type": "object",
-    "properties": {"picks": {"type": "array", "items": {
+    "properties": {"tracks": {"type": "array", "items": {
         "type": "object",
         "properties": {
             "number": {"type": "integer", "description": "The track's number in the episode"},
-            "tier": {"type": "integer", "enum": [0, 1, 2, 3]},
-            "video_id": {"type": ["string", "null"]},
-            "start": {"type": ["string", "null"], "description": "Where the song starts in the video, like 14:05"},
-            "confident": {"type": "boolean"},
-            "note": {"type": "string"},
+            "options": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "tier": {"type": "integer", "enum": [1, 2, 3]},
+                    "video_id": {"type": "string"},
+                    "start": {"type": ["string", "null"], "description": "Where the song starts, like 14:05"},
+                    "note": {"type": "string"},
+                },
+                "required": ["tier", "video_id", "start", "note"],
+                "additionalProperties": False,
+            }},
         },
-        "required": ["number", "tier", "video_id", "start", "confident", "note"],
+        "required": ["number", "options"],
         "additionalProperties": False,
     }}},
-    "required": ["picks"],
+    "required": ["tracks"],
     "additionalProperties": False,
 }
 
@@ -151,8 +153,8 @@ def about(artist, plays, cat):
     if cat is not None:
         _, row = cat.artists.find({"Artist": artist})
         for field in ("Bandcamp page", "Website", "Instagram", "Other links", "Location", "Tags"):
-            if row and row.get(field, "").strip():
-                lines.append(f"{field}: {row[field].strip()}")
+            if row and str(row.get(field, "")).strip():
+                lines.append(f"{field}: {str(row[field]).strip()}")
     albums = sorted({p.album for _, p in plays if p.album})
     if albums:
         lines.append("Albums played from: " + ", ".join(albums))
@@ -160,10 +162,11 @@ def about(artist, plays, cat):
 
 
 def ask_claude(artist, plays, found, info, run=subprocess.run, claude=None):
-    """Claude Code's picks for one artist's tracks, as a list of dicts."""
+    """Claude Code's options for one artist's tracks: a list of
+    {"number": n, "options": [{"tier", "video_id", "start", "note"}, ...]}."""
     claude = claude or flyer.find_claude()
     tracks = "\n".join(f"{n}. {p.title}" + (f" (from {p.album})" if p.album else "") for n, p in plays)
-    text = PROMPT.format(artist=artist, tracks=tracks, about=info,
+    text = PROMPT.format(artist=artist, tracks=tracks, about=info, most=config.PLAYLIST_OPTIONS_PER_TRACK,
                          candidates=json.dumps(list(found.values()), ensure_ascii=False, indent=1))
     cmd = [claude, "-p", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
            "--tools", "", "--no-session-persistence", "--strict-mcp-config"]
@@ -180,12 +183,10 @@ def ask_claude(artist, plays, found, info, run=subprocess.run, claude=None):
     output = reply.get("structured_output")
     if reply.get("is_error") or not isinstance(output, dict):
         raise RuntimeError(f"Claude Code failed: {reply.get('subtype')} {str(reply.get('result'))[:300]!r}")
-    return output.get("picks") or []
+    return output.get("tracks") or []
 
 
-def link(video_id, tier, start=None):
-    if tier == 3:
-        return f"https://music.youtube.com/watch?v={video_id}"
+def link(video_id, start=None):
     url = f"https://www.youtube.com/watch?v={video_id}"
     seconds = to_seconds(start)
     return f"{url}&t={seconds}s" if seconds else url
@@ -205,71 +206,52 @@ def video_id(url):
     return match.group(1) if match else None
 
 
-def default_use(tier, confident):
-    """Tier 1 and 3 picks Claude is sure of go in; someone else's video, or
-    anything it's unsure of, waits for your yes; nothing found stays out."""
-    if tier == 0:
-        return NO
-    return YES if tier in (1, 3) and confident else ASK
-
-
-def rows_for(ep, numbered, picks, found, cat=None):
-    """The Playlists rows for one artist's tracks."""
-    by_number = {p.get("number"): p for p in picks if isinstance(p, dict)}
-    rows = []
-    for n, play in numbered:
-        pick = by_number.get(n) or {}
-        tier = pick.get("tier") if pick.get("tier") in TIERS else 0
-        vid = pick.get("video_id")
-        note = (pick.get("note") or "").strip()
-        if tier and vid not in found:
-            note = f"Claude picked a video that wasn't in the search results ({vid}). {note}".strip()
-            tier, vid = 0, None
-        video = found.get(vid, {}) if tier else {}
-        start = pick.get("start") if tier else None
-        if start and to_seconds(start):
-            note = f"Starts at {start}. {note}".strip()
-        rows.append({
-            "Episode": ep.folder.name, "#": str(n), "Artist": play.artist, "Track": play.title, "Album": play.album,
-            "Tier": TIERS[tier], "Use": default_use(tier, bool(pick.get("confident"))),
-            "Link": link(vid, tier, start) if tier else "", "Video": video.get("title", ""),
-            "Uploader": video.get("channel", ""), "Note": note or ("No match found." if not tier else ""),
-            "Bandcamp": bandcamp_link(cat, play.artist, play.album),
-        })
-    return rows
+def options_for(numbered, picks, found):
+    """{track number: [option, ...]} for one artist, best tier first, only
+    videos that were in the search results, at most PLAYLIST_OPTIONS_PER_TRACK."""
+    by_number = {}
+    for pick in picks:
+        if not isinstance(pick, dict):
+            continue
+        good = []
+        for o in pick.get("options") or []:
+            if not isinstance(o, dict) or o.get("tier") not in TIERS:
+                continue
+            if o.get("video_id") not in found:
+                log.warning("Left out %s for track %s: it wasn't in the search results.", o.get("video_id"),
+                            pick.get("number"))
+                continue
+            video = found[o["video_id"]]
+            good.append(dict(o, title=video.get("title", ""), channel=video.get("channel", "")))
+        good.sort(key=lambda o: o["tier"])          # stable: Claude's order within a tier
+        by_number[pick.get("number")] = good[:config.PLAYLIST_OPTIONS_PER_TRACK]
+    return {n: by_number.get(n, []) for n, _ in numbered}
 
 
 def bandcamp_link(cat, artist, album):
     """The artist's Bandcamp page, or the album's page, from the MFYN Catalog."""
     if cat is None:
         return ""
-    _, row = cat.artists.find({"Artist": artist})
-    if row and row.get("Bandcamp page", "").strip():
-        return row["Bandcamp page"].strip()
-    _, release = cat.releases.find({"Album": album, "Artist": artist})
-    return (release or {}).get("Album link", "").strip()
+    try:
+        _, row = cat.artists.find({"Artist": artist})
+        if row and str(row.get("Bandcamp page", "")).strip():
+            return str(row["Bandcamp page"]).strip()
+        _, release = cat.releases.find({"Album": album, "Artist": artist})
+        return str((release or {}).get("Album link", "")).strip()
+    except Exception as e:
+        log.warning("Couldn't look up %s's Bandcamp link: %s", artist, e)
+        return ""
 
 
-def mark_repeats(rows):
-    """A full-set video goes in the playlist once, at the first track it covers."""
-    seen = {}
-    for row in rows:
-        vid = video_id(row["Link"])
-        if not vid:
-            continue
-        if vid in seen:
-            row["Note"] = f"Same video as #{seen[vid]}, so it's only in the playlist once. {row['Note']}".strip()
-        else:
-            seen[vid] = row["#"]
-
-
-def propose(ep, plays, youtube, cat, judge=ask_claude, say=print):
-    """Search, pick and write the proposal rows. Returns the rows."""
+def plan(ep, plays, youtube, cat, judge=ask_claude, say=print):
+    """Search and pick. Returns the plan: one entry per track with its options,
+    and the video ids for the playlist in running order, each once (a full-set
+    video goes in at the first track it covers)."""
     numbered = list(enumerate(plays, 1))
     by_artist = {}
     for n, play in numbered:
         by_artist.setdefault(play.artist.casefold(), []).append((n, play))
-    rows = []
+    options = {}
     for group in by_artist.values():
         artist = group[0][1].artist
         say(f"  {artist}: searching YouTube for {len(group)} track(s)")
@@ -280,63 +262,36 @@ def propose(ep, plays, youtube, cat, judge=ask_claude, say=print):
                 picks = judge(artist, group, found, about(artist, group, cat))
             except Exception as e:
                 log.warning("Couldn't pick videos for %s: %s", artist, e)
-        rows += rows_for(ep, group, picks, found, cat)
-    rows.sort(key=lambda r: int(r["#"]))
-    mark_repeats(rows)
-    today = runlog.now()[:10]
-    for row in rows:
-        cat.playlists.upsert(dict(row, Added=today))
-    return rows
+        options.update(options_for(group, picks, found))
+    tracks, videos_in_order = [], []
+    for n, play in numbered:
+        opts = options.get(n, [])
+        tracks.append({"number": n, "artist": play.artist, "title": play.title, "album": play.album,
+                       "bandcamp": bandcamp_link(cat, play.artist, play.album),
+                       "options": [{"tier": o["tier"], "kind": TIERS[o["tier"]], "video": o["video_id"],
+                                    "link": link(o["video_id"], o.get("start")), "title": o["title"],
+                                    "channel": o["channel"], "note": o.get("note", "")} for o in opts]})
+        for o in opts:
+            if o["video_id"] not in videos_in_order:
+                videos_in_order.append(o["video_id"])
+    return {"tracks": tracks, "planned": videos_in_order, "added": [], "playlist": ""}
+
+
+def report(state):
+    """What went in, per track, for the console and the log."""
+    for t in state["tracks"]:
+        head = f"  #{t['number']} {t['artist']} - {t['title']}:"
+        if not t["options"]:
+            log.info("%s nothing found", head)
+            continue
+        log.info("%s %s", head, "; ".join(f"{o['kind']} ({o['channel']})" for o in t["options"]))
 
 
 # --- Creating --------------------------------------------------------------
 
-def episode_rows(cat, ep):
-    rows = [r for r in cat.playlists.rows if r.get("Episode", "").strip() == ep.folder.name]
-    return sorted(rows, key=lambda r: int(r["#"]) if r.get("#", "").strip().isdigit() else 10 ** 6)
-
-
-def wanted_videos(rows):
-    """The video ids to put in the playlist, in running order, each once."""
-    ids = []
-    for row in rows:
-        vid = video_id(row.get("Link"))
-        if row.get("Use", "").strip().lower() == YES and vid and vid not in ids:
-            ids.append(vid)
-    return ids
-
-
-def title(ep, number):
-    date = archive_cover.cover_date(ep.air_date)
-    name = f" – {ep.name}" if ep.name else ""
-    show = f"Music for Your Neighbors No. {number}" if number else "Music for Your Neighbors"
-    return f"{show}{name} ({date})"[:150]
-
-
-def description(ep, rows):
-    lines = [f"Music for Your Neighbors, the independent radio show from Rotterdam, aired "
-             f"{archive_cover.cover_date(ep.air_date)}. The episode's music, live where we could find it.",
-             "", "Support the bands on Bandcamp:"]
-    seen = set()
-    for row in rows:
-        if row.get("Use", "").strip().lower() != YES or row["Artist"].casefold() in seen:
-            continue
-        seen.add(row["Artist"].casefold())
-        bandcamp = row.get("Bandcamp", "").strip()
-        lines.append(f"{row['Artist']}: {bandcamp}" if bandcamp else row["Artist"])
-    text = "\n".join(lines).replace("<", "").replace(">", "")
-    return text[:5000]
-
-
-def existing_items(youtube, playlist_id):
-    ids, token = [], None
-    while True:
-        reply = youtube.playlistItems().list(part="contentDetails", playlistId=playlist_id, maxResults=50,
-                                             pageToken=token).execute()
-        ids += [i["contentDetails"]["videoId"] for i in reply.get("items", [])]
-        token = reply.get("nextPageToken")
-        if not token:
-            return ids
+def title(ep, number=None):
+    """MFYN - December 2026 (draft): the month and year the episode aired."""
+    return f"MFYN - {ep.air_date:%B %Y} (draft)"
 
 
 def set_cover(youtube, playlist_id, image):
@@ -353,40 +308,54 @@ def set_cover(youtube, playlist_id, image):
         return False
 
 
-def create(ep, rows, youtube, cat, number):
-    """Make the playlist, or add what's missing to it. Returns (ok, url, summary)."""
-    wanted = wanted_videos(rows)
-    if not wanted:
-        return False, "", "no rows with Use = yes and a YouTube link"
-    url = next((r["Playlist"].strip() for r in rows if r.get("Playlist", "").strip()), "")
-    playlist_id = playlist_id_from(url)
-    new = not playlist_id
+def description(ep, state):
+    lines = [f"Music for Your Neighbors, the independent radio show from Rotterdam, aired "
+             f"{archive_cover.cover_date(ep.air_date)}. The episode's music, live where we could find it.",
+             "", "Support the bands on Bandcamp:"]
+    seen = set()
+    for t in state["tracks"]:
+        if t["artist"].casefold() in seen:
+            continue
+        seen.add(t["artist"].casefold())
+        lines.append(f"{t['artist']}: {t['bandcamp']}" if t["bandcamp"] else t["artist"])
+    return "\n".join(lines).replace("<", "").replace(">", "")[:5000]
+
+
+def state_path(ep, number):
+    return ep.folder / (f"MFYN_playlist_{number:02d}.json" if number is not None else "MFYN_playlist.json")
+
+
+def save(path, state):
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def create(ep, state, youtube, number, path):
+    """Make the playlist if it isn't made yet, then add every planned video
+    that hasn't been added before. Returns (ok, summary)."""
+    new = not state["playlist"]
     if new:
         made = youtube.playlists().insert(part="snippet,status", body={
-            "snippet": {"title": title(ep, number), "description": description(ep, rows)},
+            "snippet": {"title": title(ep, number), "description": description(ep, state)},
             "status": {"privacyStatus": config.PLAYLIST_PRIVACY},
         }).execute()
-        playlist_id = made["id"]
-        url = f"https://www.youtube.com/playlist?list={playlist_id}"
-        # Saved straight away, so a later run tops this playlist up instead of making another.
-        for row in rows:
-            index, _ = cat.playlists.find(row)
-            if index is not None:
-                cat.playlists.set(index, {"Playlist": url})
-        log.info("Made the playlist %s", url)
-    there = set(existing_items(youtube, playlist_id)) if not new else set()
+        state["playlist"] = f"https://www.youtube.com/playlist?list={made['id']}"
+        save(path, state)        # straight away, so a later run never makes a second playlist
+        log.info("Made the playlist %s", state["playlist"])
+    playlist_id = playlist_id_from(state["playlist"])
     added = 0
-    for vid in wanted:
-        if vid in there:
+    for vid in state["planned"]:
+        if vid in state["added"]:
             continue
         try:
             youtube.playlistItems().insert(part="snippet", body={"snippet": {
                 "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}).execute()
-            added += 1
         except Exception as e:
             log.error("Couldn't add %s to the playlist: %s. Run again later (tomorrow, if it's YouTube's daily "
                       "quota) to add the rest.", vid, e)
-            return False, url, f"{url}: {added} video(s) added, then stopped: {e}"
+            return False, f"{state['playlist']}: {added} video(s) added, then stopped: {e}"
+        state["added"].append(vid)
+        save(path, state)
+        added += 1
     cover_note = ""
     if new and number is not None:
         image = ep.folder / archive_cover.tracklist_name(number)
@@ -395,19 +364,12 @@ def create(ep, rows, youtube, cat, number):
             log.warning("%s isn't in the episode folder, so the playlist has no image yet.", image.name)
         elif not set_cover(youtube, playlist_id, image):
             cover_note = ", image not set: add it by hand"
-    return True, url, f"{url}: {added} video(s) added, {len(wanted)} in all{cover_note}"
+    found = sum(1 for t in state["tracks"] if t["options"])
+    return True, (f"{state['playlist']}: {len(state['planned'])} video(s) for {found} of "
+                  f"{len(state['tracks'])} track(s){cover_note}")
 
 
 # --- The step --------------------------------------------------------------
-
-def counts(rows):
-    def tier(row):
-        first = row.get("Tier", "").strip()[:1]
-        return int(first) if first.isdigit() else 0
-    tiers = {t: sum(1 for r in rows if tier(r) == t) for t in TIERS}
-    asks = sum(1 for r in rows if r.get("Use", "").strip().lower() not in (YES, NO))
-    return tiers, asks
-
 
 def episode_number(ep):
     try:
@@ -418,61 +380,52 @@ def episode_number(ep):
 
 def open_services():
     youtube = youtube_service(google_auth.youtube_credentials())
-    from . import catalog
-    return catalog.Catalog(), youtube
+    try:
+        from . import catalog
+        cat = catalog.Catalog()
+    except Exception as e:      # only needed for Bandcamp links and artist details
+        log.warning("Couldn't open the %s base (%s), so the description has no Bandcamp links.",
+                    config.CATALOG, e)
+        cat = None
+    return cat, youtube
 
 
 def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_claude):
-    """The episode's YouTube playlist: propose it, or create it once reviewed.
-    Returns (ok, summary)."""
-    if cat is None or youtube is None:
+    """Make the episode's YouTube playlist with every option per track, for
+    you to prune. Returns (ok, summary)."""
+    if youtube is None:
         try:
             cat, youtube = open_services()
         except SystemExit as e:
-            log.error("Can't reach Google: %s", e.code)
+            log.error("Can't reach YouTube: %s", e.code)
             return False, f"not signed in to YouTube: {e.code}"
-        except Exception as e:
-            log.error("Can't open the %s base: %s", config.CATALOG, e)
-            return False, f"couldn't open the {config.CATALOG} base: {e}"
-    sheet = f"the Playlist entries table of {config.CATALOG}"
-    if getattr(cat.playlists, "url", ""):
-        sheet += f" ({cat.playlists.url})"
-
-    rows = episode_rows(cat, ep)
-    if not rows:
+    number = episode_number(ep)
+    path = state_path(ep, number)
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if state and state.get("playlist") and all(v in state["added"] for v in state["planned"]):
+        log.info("The playlist is already made: %s", state["playlist"])
+        return True, f"already made: {state['playlist']}"
+    if state is None:
         plays = reaper.running_order(ep)
         if not plays:
             log.error("No Reaper project (.rpp named like %s_...) with tracks found in %s.",
                       f"{ep.air_date:%Y%m%d}", ep.folder)
             return False, "no running order: Reaper project not found"
         say(f"\nRunning order from the Reaper project: {len(plays)} track(s).")
-        rows = propose(ep, plays, youtube, cat, judge, say)
-        tiers, asks = counts(rows)
-        log.info("Proposed the playlist in %s: %d band's own live, %d someone else's live, %d official, "
-                 "%d not found. %d row(s) need your yes or no in the Use column.",
-                 sheet, tiers[1], tiers[2], tiers[3], tiers[0], asks)
-        return True, (f"proposal for review: {tiers[1]} band live, {tiers[2]} other live, {tiers[3]} official, "
-                      f"{tiers[0]} not found, {asks} to decide")
-
-    tiers, asks = counts(rows)
-    if asks:
-        log.info("The playlist proposal has %d row(s) still to decide. Set Use to yes or no in %s, then run "
-                 "this again.", asks, sheet)
-        return True, f"waiting for your review: {asks} row(s) to decide"
-    done = next((r["Playlist"] for r in rows if r.get("Playlist", "").strip()), "")
-    wanted = wanted_videos(rows)
-    if done:
-        there = set(existing_items(youtube, playlist_id_from(done)))
-        if all(v in there for v in wanted):
-            log.info("The playlist is already made: %s", done)
-            return True, f"already made: {done}"
-        question = f"Add the {sum(v not in there for v in wanted)} missing video(s) to the playlist? [y/N] "
+        state = plan(ep, plays, youtube, cat, judge, say)
+        if not state["planned"]:
+            log.error("No videos found for any track, so no playlist was made.")
+            return False, "no videos found"
+        save(path, state)
+        report(state)
     else:
-        question = f"Create the YouTube playlist from the reviewed list ({len(wanted)} video(s))? [y/N] "
-    if ask(question).strip().lower() not in ("y", "yes"):
-        return True, "reviewed, not created yet"
-    ok, url, summary = create(ep, rows, youtube, cat, episode_number(ep))
-    (log.info if ok else log.error)("YouTube playlist: %s", summary)
+        log.info("Adding the rest to the playlist %s", state.get("playlist") or "(not made yet)")
+    ok, summary = create(ep, state, youtube, number, path)
+    if ok:
+        log.info("YouTube playlist: %s. It's %s: remove the videos you don't want, then set it to Public "
+                 "in YouTube when it's ready.", summary, config.PLAYLIST_PRIVACY)
+    else:
+        log.error("YouTube playlist: %s", summary)
     return ok, summary
 
 

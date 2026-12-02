@@ -124,8 +124,11 @@ BUILD_BED_TRACK = "Music bed"
 ARCHIVE_REMOVE_LOCAL = False
 # Search results per YouTube search (each search costs 100 of the 10,000 daily quota units).
 PLAYLIST_SEARCH_RESULTS = 10
-# The playlists are made public, so the Instagram Story link works for everyone.
-PLAYLIST_PRIVACY = os.environ.get("MFYN_PLAYLIST_PRIVACY", "public")
+# The playlist is made private, with every option per track: you remove the
+# videos you don't want, then make it public for the Instagram Story link.
+PLAYLIST_PRIVACY = os.environ.get("MFYN_PLAYLIST_PRIVACY", "private")
+# At most this many videos per track (band's own live, someone else's live, official).
+PLAYLIST_OPTIONS_PER_TRACK = 4
 
 # Wishlist (docs/wishlist.md): your public Bandcamp wishlist, with each release's
 # tags and location, in a Google Sheet you can filter on your phone.
