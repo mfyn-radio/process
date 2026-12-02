@@ -111,7 +111,7 @@ def test_names_and_values():
     assert reaper.from_name("A - Album - With - Dash - 03 Song.flac") == ("A", "Album - With - Dash", "Song")
     assert playlist.video_id("https://music.youtube.com/watch?v=yJF7Tk7u3eI") == "yJF7Tk7u3eI"
     assert playlist.video_id("https://youtu.be/-H_nnPnQNhI?t=3") == "-H_nnPnQNhI"
-    assert playlist.link("bkqSBJ4ISyM", 1, "14:05") == "https://www.youtube.com/watch?v=bkqSBJ4ISyM&t=845s"
+    assert playlist.link("bkqSBJ4ISyM", "14:05") == "https://www.youtube.com/watch?v=bkqSBJ4ISyM&t=845s"
 
 
 class Call:
@@ -155,10 +155,7 @@ class FakeYouTube:
                     raise RuntimeError("quotaExceeded")
                 return Call(boom)
             return Call(lambda: self.items.append(vid) or {}, self.calls, ("item", vid))
-
-        def list_(part, playlistId, maxResults, pageToken):
-            return Call({"items": [{"contentDetails": {"videoId": v}} for v in self.items]})
-        return types.SimpleNamespace(insert=insert, list=list_)
+        return types.SimpleNamespace(insert=insert)
 
     def playlistImages(self):
         return types.SimpleNamespace(insert=lambda part, body, media_body: Call({}, self.calls, ("image", body)))
@@ -166,6 +163,7 @@ class FakeYouTube:
 
 LIBRARY = {
     "liveskimp01": {"artist": "skimp", "title": "skimp - Birdwatching live at Cool Beans", "channel": "chris sloan"},
+    "topicskimp1": {"artist": "skimp", "title": "Birdwatching", "channel": "skimp - Topic"},
     "topicjulia1": {"artist": "Julia Set", "title": "one", "channel": "Julia Set - Topic"},
     "fullsetsk01": {"artist": "skimp", "title": "skimp full set", "channel": "skimp"},
 }
@@ -173,12 +171,16 @@ LIBRARY = {
 
 def fake_judge(artist, plays, found, info):
     picks = {
-        "skimp": [{"number": 2, "tier": 2, "video_id": "liveskimp01", "start": None, "confident": True,
-                   "note": "Cool Beans 2022"},
-                  {"number": 3, "tier": 1, "video_id": "fullsetsk01", "start": "4:10", "confident": True,
-                   "note": "full set"}],
-        "Julia Set": [{"number": 4, "tier": 3, "video_id": "topicjulia1", "start": None, "confident": True,
-                       "note": ""}],
+        "skimp": [
+            # Birdwatching: official listed first by Claude, but band's own and other live go first.
+            {"number": 2, "options": [
+                {"tier": 3, "video_id": "topicskimp1", "start": None, "note": ""},
+                {"tier": 2, "video_id": "liveskimp01", "start": None, "note": "Cool Beans 2022"},
+                {"tier": 1, "video_id": "fullsetsk01", "start": None, "note": "full set"},
+                {"tier": 2, "video_id": "invented123", "start": None, "note": "made up"}]},
+            {"number": 3, "options": [{"tier": 1, "video_id": "fullsetsk01", "start": "4:10", "note": "full set"}]},
+        ],
+        "Julia Set": [{"number": 4, "options": [{"tier": 3, "video_id": "topicjulia1", "start": None, "note": ""}]}],
     }
     return picks.get(artist, [])
 
@@ -190,80 +192,62 @@ class Catalog:
         self.releases = MemoryTable(catalog.RELEASES, ("Album", "Artist"), ("Tags",),
                                     [{"Album": "volume one", "Artist": "Julia Set",
                                       "Album link": "https://juliaset.bandcamp.com/album/volume-one"}])
-        self.playlists = MemoryTable(catalog.PLAYLISTS, ("Episode", "#"))
 
 
-def test_propose_review_then_create(tmp_path, monkeypatch):
+def run_for(ep, cat, yt):
+    return playlist.for_episode(ep, ask=lambda q: "", say=lambda *a: None, cat=cat, youtube=yt, judge=fake_judge)
+
+
+def test_one_run_makes_the_playlist_with_every_option(tmp_path, monkeypatch):
     ep = make_episode(tmp_path, monkeypatch)
     (ep.folder / "MFYN_tracklist_03.png").write_bytes(b"png")
     cat, yt = Catalog(), FakeYouTube(LIBRARY)
-    run = lambda answers: playlist.for_episode(ep, ask=lambda q: answers.pop(0), say=lambda *a: None,
-                                               cat=cat, youtube=yt, judge=fake_judge)
 
-    ok, summary = run([])
-    assert ok and "1 band live, 1 other live, 1 official, 1 not found, 1 to decide" in summary
-    rows = {r["#"]: r for r in cat.playlists.rows}
-    assert rows["1"]["Use"] == "no" and rows["1"]["Note"] == "No match found."
-    assert rows["2"]["Use"] == "ask" and rows["2"]["Uploader"] == "chris sloan"
-    assert rows["3"]["Use"] == "yes" and rows["3"]["Link"].endswith("&t=250s")
-    assert rows["4"]["Link"] == "https://music.youtube.com/watch?v=topicjulia1"
-    assert rows["4"]["Bandcamp"] == "https://juliaset.bandcamp.com/album/volume-one"
-    assert rows["2"]["Bandcamp"] == "https://skimp.bandcamp.com"
-    searched = len(yt.searches)
-    assert searched == 7          # one live search per artist (3), one per track (4)
-
-    # Not reviewed yet: nothing is asked or made, and YouTube isn't searched again.
-    ok, summary = run([])
-    assert ok and summary == "waiting for your review: 1 row(s) to decide" and len(yt.searches) == searched
-
-    rows["2"]["Use"] = "yes"
-    ok, summary = run(["n"])
-    assert ok and summary == "reviewed, not created yet" and not yt.calls
-
-    ok, summary = run(["y"])
+    ok, summary = run_for(ep, cat, yt)
     assert ok, summary
-    assert yt.items == ["liveskimp01", "fullsetsk01", "topicjulia1"]
+    assert len(yt.searches) == 7          # one live search per artist (3), one per track (4)
+    # Running order, best tier first within a track, a full set once, the made-up id left out.
+    assert yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "topicjulia1"]
     kind, body = yt.calls[0]
     assert kind == "playlist"
-    assert body["snippet"]["title"] == "Music for Your Neighbors No. 3 – Normal Show-Skramish (5 November 2026)"
+    assert body["snippet"]["title"] == "MFYN - November 2026 (draft)"
     assert "skimp: https://skimp.bandcamp.com" in body["snippet"]["description"]
-    assert body["status"]["privacyStatus"] == "public"
+    assert "Julia Set: https://juliaset.bandcamp.com/album/volume-one" in body["snippet"]["description"]
+    assert body["status"]["privacyStatus"] == "private"
     assert ("image", {"snippet": {"playlistId": "PL123", "type": "hero"}}) in yt.calls
-    assert all(r["Playlist"] == "https://www.youtube.com/playlist?list=PL123" for r in cat.playlists.rows)
+    assert "4 video(s) for 3 of 4 track(s)" in summary
 
-    ok, summary = run([])
-    assert ok and summary.startswith("already made")
+    state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
+    assert state["playlist"] == "https://www.youtube.com/playlist?list=PL123"
+    assert state["tracks"][0]["options"] == []                       # ALIEN DINER: nothing found
+    assert [o["kind"] for o in state["tracks"][1]["options"]] == ["band's own live", "someone else's live",
+                                                                   "official track"]
+    assert state["tracks"][2]["options"][0]["link"].endswith("&t=250s")
 
-
-def test_a_full_set_goes_in_once_and_made_up_ids_are_dropped(tmp_path, monkeypatch):
-    ep = make_episode(tmp_path, monkeypatch)
-    numbered = list(enumerate(reaper.running_order(ep), 1))[1:3]
-    found = {"fullsetsk01": {"title": "full set", "channel": "skimp"}}
-    picks = [{"number": 2, "tier": 1, "video_id": "fullsetsk01", "start": None, "confident": True, "note": ""},
-             {"number": 3, "tier": 1, "video_id": "invented123", "start": None, "confident": True, "note": ""}]
-    rows = playlist.rows_for(ep, numbered, picks, found)
-    assert rows[1]["Tier"] == "none found" and "wasn't in the search results" in rows[1]["Note"]
-    rows[1].update(Link=rows[0]["Link"], Use="yes")
-    playlist.mark_repeats(rows)
-    assert rows[1]["Note"].startswith("Same video as #2")
-    assert playlist.wanted_videos(rows) == ["fullsetsk01"]
+    # A second run leaves the finished playlist alone: no searches, nothing re-added.
+    calls = len(yt.calls)
+    ok, summary = run_for(ep, cat, yt)
+    assert ok and summary.startswith("already made") and len(yt.calls) == calls and len(yt.searches) == 7
 
 
 def test_a_stopped_run_is_topped_up_later(tmp_path, monkeypatch):
     ep = make_episode(tmp_path, monkeypatch)
     cat, yt = Catalog(), FakeYouTube(LIBRARY)
-    run = lambda answers: playlist.for_episode(ep, ask=lambda q: answers.pop(0), say=lambda *a: None,
-                                               cat=cat, youtube=yt, judge=fake_judge)
-    run([])
-    for r in cat.playlists.rows:
-        r["Use"] = "yes" if r["Link"] else "no"
     yt.fail_after = 1
-    ok, summary = run(["y"])
-    assert not ok and "1 video(s) added, then stopped" in summary
+    ok, summary = run_for(ep, cat, yt)
+    assert not ok and "0 video(s) added, then stopped" not in summary and "then stopped" in summary
     yt.fail_after = None
-    ok, summary = run(["y"])
-    assert ok and yt.items == ["liveskimp01", "fullsetsk01", "topicjulia1"]
-    assert [c for c in yt.calls if c[0] == "playlist"].__len__() == 1
+    ok, summary = run_for(ep, cat, yt)
+    assert ok and yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "topicjulia1"]
+    assert len([c for c in yt.calls if c[0] == "playlist"]) == 1
+    assert len(yt.searches) == 7          # not searched again
+
+
+def test_works_without_the_catalog(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    yt = FakeYouTube(LIBRARY)
+    ok, _ = run_for(ep, None, yt)
+    assert ok and "Support the bands on Bandcamp:\nALIEN DINER\nskimp\n" in yt.calls[0][1]["snippet"]["description"]
 
 
 def test_no_reaper_project(tmp_path, monkeypatch):
@@ -274,8 +258,16 @@ def test_no_reaper_project(tmp_path, monkeypatch):
     assert not ok and "Reaper project not found" in summary
 
 
+def test_nothing_found_makes_no_playlist(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    yt = FakeYouTube({})
+    ok, summary = playlist.for_episode(ep, cat=Catalog(), youtube=yt, say=lambda *a: None, judge=fake_judge)
+    assert not ok and summary == "no videos found" and not yt.calls
+    assert not (ep.folder / "MFYN_playlist_03.json").exists()
+
+
 def test_claude_reply_is_read(tmp_path):
-    reply = {"is_error": False, "structured_output": {"picks": [{"number": 1, "tier": 3, "video_id": "x"}]}}
+    reply = {"is_error": False, "structured_output": {"tracks": [{"number": 6, "options": []}]}}
     seen = {}
 
     def fake_run(cmd, input, **kw):
@@ -284,14 +276,14 @@ def test_claude_reply_is_read(tmp_path):
     play = reaper.Play(0, "Squee", "wasted", "squee")
     picks = playlist.ask_claude("Squee", [(6, play)], {"x": {"id": "x"}}, "Bandcamp page: q", run=fake_run,
                                 claude="claude")
-    assert picks == [{"number": 1, "tier": 3, "video_id": "x"}]
+    assert picks == [{"number": 6, "options": []}]
     assert "6. wasted (from squee)" in seen["input"] and "--json-schema" in seen["cmd"]
 
 
 def test_description_has_no_angle_brackets(tmp_path):
     ep = episode.Episode(tmp_path, datetime.date(2026, 11, 5), "x")
-    rows = [{"Use": "yes", "Artist": "<A>", "Bandcamp": ""}]
-    assert "<" not in playlist.description(ep, rows)
+    state = {"tracks": [{"artist": "<A>", "bandcamp": ""}]}
+    assert "<" not in playlist.description(ep, state)
 
 
 def test_youtube_has_its_own_sign_in(tmp_path, monkeypatch):

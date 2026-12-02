@@ -12,7 +12,7 @@ starts after that.
 | 1 | [Acquire](01-acquire.md) | A Bandcamp purchase is downloaded as FLAC into `MFYN_Library` | Live (2026-10-23) |
 | 2 | [Create the show](02-create-show.md) | **The parent.** Pick tracks as a Bandcamp playlist, Build Show copies them and writes the Reaper project, make the episode, then Make Episode Content archives it in `MFYN_Show_Archive` and runs the sub-automations below | Build Show built; the rest manual |
 | 2a | [Make Episode Content](02a-make-episode-content.md) | Archives the finished episode from `MFYN_Workspace` into `MFYN_Show_Archive`, then the episode's baseline content in one run: archive cover and YouTube playlist image, a 30-second 1080×1920 video post per track in `MFYN_Posts`, and an Album Story per artist in `MFYN_Stories` | Built, being tested |
-| — | [YouTube playlist](youtube-playlist.md) | After the show airs: a proposed playlist of the bands' own videos, from the Reaper running order, reviewed in the MFYN Catalog, then made on MFYN's YouTube channel | Built, not set up yet |
+| — | [YouTube playlist](youtube-playlist.md) | After the show airs: a private draft playlist on MFYN's YouTube channel with every live and official video found per track, from the Reaper running order, for you to prune | Built and set up (2 Dec 2026) |
 | 2b | [Instagram copy](02b-instagram-copy.md) | A caption for each video post, from its details and the MFYN Catalog | Built, runs during Make Episode Content |
 | — | **Manual stop** | You review everything made for a post, then trigger Publishing | Not built yet |
 | → | *Publishing Process* | Starts after your review: scheduling the posts on Instagram, among other things | Separate process, not built yet |
@@ -55,7 +55,7 @@ their own) also write what they did to the **MFYN Run Log** sheet, for the statu
 |---|---|---|
 | mfyn@nothingflatdigital.com | Google Workspace | Bandcamp purchases, receipts, owns the library |
 | admin@nothingflatdigital.com | Google Workspace | Workspace and Google Cloud administration |
-| MFYN Catalog | Airtable base on the free plan, in mfyn@'s Airtable account, kept by the automation ([Airtable](airtable.md)) | The artist library (Instagram handles, tags, links), releases, labels, every event on Event Calendar, and the YouTube playlist proposals, linked to each other |
+| MFYN Catalog | Airtable base on the free plan, in mfyn@'s Airtable account, kept by the automation ([Airtable](airtable.md)) | The artist library (Instagram handles, tags, links), releases, labels, and every event on Event Calendar, linked to each other |
 | MFYN Artists | Google Sheet in mfyn@'s Drive | Where the catalog was kept until 21 Nov 2026. A backup now; nothing writes to it |
 | MFYN Wishlist | Google Sheet in mfyn@'s Drive, kept by the automation | Your Bandcamp wishlist with tags and locations, to filter on your phone ([Wishlist](wishlist.md)) |
 | MFYN Run Log | Google Sheet in mfyn@'s Drive, kept by the automation | What the automations did, for the status page ([run log](run-log.md)) |
