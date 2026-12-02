@@ -82,6 +82,12 @@ quota, say), the next run adds the rest to the same playlist, without
 searching again. To start over, delete the playlist on YouTube and the
 `.json` file.
 
+**Searching again for tracks with no video.** `--search-again` searches only
+for the tracks that got no video, and adds what it finds at that track's
+place in the running order. A video that was in the playlist before is never
+added again, so what you removed stays removed. Each searched track costs
+about 200 of the 10,000 daily quota units.
+
 ## Running it
 
 Usually from **MFYN – Make Episode Content**. On its own, from Command Prompt
@@ -90,6 +96,7 @@ in the repo folder:
 ```
 python -m intake.playlist                  # the newest episode
 python -m intake.playlist --episode NAME   # the episode whose folder name contains NAME
+python -m intake.playlist --episode NAME --search-again   # tracks that got no video
 ```
 
 ## Setting it up
