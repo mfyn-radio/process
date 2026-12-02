@@ -28,9 +28,9 @@ first (Enter means yes), since not every item fits every episode.
 | Question | Sub-script | Sketch | Makes |
 |---|---|---|---|
 | *(always)* | [`archive_cover.py`](../intake/archive_cover.py): [archive cover](archive-cover.md) | `MFYN_Archive` | `MFYN_archive_NN.png` and the YouTube playlist cover `MFYN_tracklist_NN.png`, in the episode folder. One sketch, because the two depend on each other |
+| `Do you want a YouTube playlist?` | [`playlist.py`](../intake/playlist.py): [YouTube playlist](youtube-playlist.md) | | A private draft playlist on YouTube with every option per track, for you to prune. Runs after the archive cover, whose playlist cover it uses, and before the slow video sketches, so you can curate it while they run |
 | `Do you want ON AIR posts?` | [`reels.py`](../intake/reels.py), then [`captions.py`](../intake/captions.py) ([2b](02b-instagram-copy.md)) | `MFYN_VideoPost_OnAir` | Per track: `Artist - Title.mp4`, `.json` and a `.txt` caption, in `MFYN_Posts\<episode>` |
 | `Album Story videos?` | [`stories.py`](../intake/stories.py): [Album Stories](featured-album-story.md) | `MFYN_Story_Album` | Per artist: an Album Story `.mp4`, `.png` and `.json`, in `MFYN_Stories\<episode>` |
-| `Do you want a YouTube playlist?` | [`playlist.py`](../intake/playlist.py): [YouTube playlist](youtube-playlist.md) | | A private draft playlist on YouTube with every option per track, for you to prune. Runs after the archive cover, whose playlist cover it uses |
 
 A sub-script that isn't built yet isn't asked about. One that fails doesn't
 stop the others; the summary at the end lists each one as ok or FAILED.
