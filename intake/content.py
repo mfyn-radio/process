@@ -33,9 +33,10 @@ log = logging.getLogger("content")
 # (module in intake/, what it makes, the question to ask first; None = always runs)
 STEPS = (
     ("archive_cover", "Archive cover and YouTube playlist cover", None),
+    ("playlist", "YouTube playlist", "Do you want a YouTube playlist?"),   # needs the playlist cover
+    # The slow video sketches run last, so the playlist is ready to curate while they work.
     ("reels", "ON AIR posts and captions", "Do you want ON AIR posts?"),
     ("stories", "Album Stories", "Album Story videos?"),
-    ("playlist", "YouTube playlist", "Do you want a YouTube playlist?"),   # needs the playlist cover
 )
 
 
