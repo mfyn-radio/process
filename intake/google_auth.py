@@ -14,12 +14,14 @@ ACCOUNT = "mfyn@nothingflatdigital.com"
 GMAIL = "https://www.googleapis.com/auth/gmail.modify"  # read purchase emails and label them
 DRIVE = "https://www.googleapis.com/auth/drive.file"    # only files this app creates: the MFYN Artists sheet
 CALENDAR = "https://www.googleapis.com/auth/calendar.app.created"  # only calendars this app creates: Event Calendar
-YOUTUBE = "https://www.googleapis.com/auth/youtube"  # search YouTube and make the episode playlists
+# Search YouTube and make the episode playlists. Google refuses to grant it in the
+# same sign-in as drive.file, so it has a sign-in and token of its own (youtube_setup).
+YOUTUBE = "https://www.googleapis.com/auth/youtube"
 
 # What Acquire, Make Reels and Make Album Story need.
 BASE_SCOPES = [GMAIL, DRIVE]
 # What --setup asks for: everything, so one sign-in covers every automation.
-SCOPES = BASE_SCOPES + [CALENDAR, YOUTUBE]
+SCOPES = BASE_SCOPES + [CALENDAR]
 
 
 def setup(client_file):
@@ -68,4 +70,35 @@ def credentials(scopes=BASE_SCOPES):
     if not creds.valid:
         creds.refresh(Request())
         config.TOKEN_FILE.write_text(creds.to_json())
+    return creds
+
+
+def youtube_setup(client_file=None):
+    """Sign in to YouTube as mfyn@ (MFYN's channel), separately from the
+    main sign-in, and save the token. Returns the channel's title."""
+    from googleapiclient.discovery import build
+    config.APP_DIR.mkdir(parents=True, exist_ok=True)
+    if client_file and str(client_file) != str(config.CLIENT_FILE):
+        shutil.copyfile(client_file, config.CLIENT_FILE)
+    if not config.CLIENT_FILE.exists():
+        raise SystemExit(f"{config.CLIENT_FILE} isn't there. Run: python -m intake.playlist --setup <client JSON>")
+    flow = InstalledAppFlow.from_client_secrets_file(config.CLIENT_FILE, [YOUTUBE])
+    creds = flow.run_local_server(port=0, login_hint=ACCOUNT, access_type="offline", prompt="consent")
+    channels = build("youtube", "v3", credentials=creds, cache_discovery=False).channels().list(
+        part="snippet", mine=True).execute().get("items", [])
+    if not channels:
+        raise SystemExit("That Google account has no YouTube channel, so the sign-in wasn't saved. Sign in to "
+                         "youtube.com as mfyn@, create the channel, then run this again.")
+    config.YOUTUBE_TOKEN_FILE.write_text(creds.to_json())
+    return channels[0]["snippet"]["title"]
+
+
+def youtube_credentials():
+    """The saved YouTube sign-in."""
+    if not config.YOUTUBE_TOKEN_FILE.exists():
+        raise SystemExit("Not signed in to YouTube yet. Run: python -m intake.playlist --setup")
+    creds = Credentials.from_authorized_user_file(config.YOUTUBE_TOKEN_FILE, [YOUTUBE])
+    if not creds.valid:
+        creds.refresh(Request())
+        config.YOUTUBE_TOKEN_FILE.write_text(creds.to_json())
     return creds

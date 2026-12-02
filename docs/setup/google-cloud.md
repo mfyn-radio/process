@@ -15,7 +15,7 @@ the PC, as part of [setting up step 1](../01-acquire.md#setting-it-up-on-the-pc)
   - **Google Sheets API** (needed for the MFYN Run Log, and to read the old MFYN Artists sheet)
   - **Google Calendar API** (needed for the [Event Calendar](../event-calendar.md))
   - **YouTube Data API v3** (needed for the [YouTube playlist](../youtube-playlist.md);
-    not turned on yet, see [its setup](../youtube-playlist.md#setting-it-up))
+    see [its setup](../youtube-playlist.md#setting-it-up))
 - consent screen **Audience: Internal**. Only nothingflatdigital.com accounts
   can use it, Google doesn't review it, and its login doesn't expire after
   7 days.
@@ -32,9 +32,10 @@ Permissions requested at sign-in:
   calendars. Added for the [Event Calendar](../event-calendar.md); a sign-in
   from before it still works for everything else.
 - `https://www.googleapis.com/auth/youtube`: search YouTube and make the
-  episode playlists on MFYN's channel. Added for the
-  [YouTube playlist](../youtube-playlist.md); a sign-in from before it still
-  works for everything else.
+  episode playlists on MFYN's channel, for the
+  [YouTube playlist](../youtube-playlist.md). Google won't grant it together
+  with `drive.file`, so it's a separate sign-in
+  (`python -m intake.playlist --setup`), saved as `youtube_token.json`.
 
 If you ever need to rebuild this from scratch: create the project under the
 nothingflatdigital.com organization, enable the Gmail, Drive, Sheets, Calendar and YouTube Data APIs, then configure

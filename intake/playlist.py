@@ -5,6 +5,7 @@ playlist?". It also runs on its own:
 
     python -m intake.playlist                  # the newest episode in MFYN_Show_Archive
     python -m intake.playlist --episode NAME   # the episode whose folder name contains NAME
+    python -m intake.playlist --setup          # one time: sign in to MFYN's YouTube channel
 
 It works in two runs, so you can check the picks first:
 
@@ -416,9 +417,9 @@ def episode_number(ep):
 
 
 def open_services():
-    creds = google_auth.credentials([google_auth.DRIVE, google_auth.YOUTUBE])
+    youtube = youtube_service(google_auth.youtube_credentials())
     from . import catalog
-    return catalog.Catalog(creds), youtube_service(creds)
+    return catalog.Catalog(), youtube
 
 
 def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_claude):
@@ -429,7 +430,7 @@ def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_clau
             cat, youtube = open_services()
         except SystemExit as e:
             log.error("Can't reach Google: %s", e.code)
-            return False, f"not signed in to Google with YouTube: {e.code}"
+            return False, f"not signed in to YouTube: {e.code}"
         except Exception as e:
             log.error("Can't open the %s base: %s", config.CATALOG, e)
             return False, f"couldn't open the {config.CATALOG} base: {e}"
@@ -486,8 +487,15 @@ def main(argv=None, ask=input):
 def _main(argv, ask, run):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--episode", help="the episode whose folder name contains this")
+    parser.add_argument("--setup", nargs="?", const="", metavar="CLIENT_JSON",
+                        help="sign in to MFYN's YouTube channel (one time)")
     args = parser.parse_args(argv)
     reels.setup_logging(config.PLAYLIST_LOG_FILE)
+    if args.setup is not None:
+        channel = google_auth.youtube_setup(args.setup or None)
+        log.info("Signed in to YouTube: the channel is %s. Saved in %s.", channel, config.YOUTUBE_TOKEN_FILE)
+        run.summary = f"signed in to YouTube ({channel})"
+        return 0
     if not config.SHOW_ARCHIVE_DIR.is_dir():
         log.error("Show archive %s not found. Is Google Drive for desktop running?", config.SHOW_ARCHIVE_DIR)
         return 1
