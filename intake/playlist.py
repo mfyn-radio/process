@@ -12,7 +12,9 @@ For every track it searches YouTube, and Claude Code on the PC (`claude -p`)
 picks every video that is this song by this band, best first:
   1. a live video on the band's own channel,
   2. a live video by someone else (a fan, a venue),
-  3. the official track on YouTube Music (the "Artist - Topic" upload).
+  3. a studio video posted by the band or their label (a music video,
+     official audio, a lyric video),
+  4. the official track on YouTube Music (the "Artist - Topic" upload).
 It then makes the playlist straight away, private, as "MFYN - December 2026
 (draft)", with all of them in
 running order, each band's Bandcamp link in the description and the
@@ -38,7 +40,7 @@ from . import archive_cover, config, episode, flyer, google_auth, reaper, reels,
 
 log = logging.getLogger("playlist")
 
-TIERS = {1: "band's own live", 2: "someone else's live", 3: "official track"}
+TIERS = {1: "band's own live", 2: "someone else's live", 3: "band or label upload", 4: "official track"}
 VIDEO_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
 
 PROMPT = """You're helping Music for Your Neighbors (MFYN), an independent radio show \
@@ -59,7 +61,9 @@ For every numbered track, list every candidate video that is this song by this \
 band, best first, at most {most} per track, and give each a tier:
 1. A live video on the band's own YouTube channel.
 2. A live video by someone else: a fan, a venue, a festival, a live session channel.
-3. The official recording on YouTube Music: the upload by the "{artist} - Topic" \
+3. A studio video posted by the band or their record label: a music video, \
+official audio, a visualizer or a lyric video. Not re-uploads by strangers.
+4. The official recording on YouTube Music: the upload by the "{artist} - Topic" \
 channel (its description says "Provided to YouTube by"). At most one of these, \
 from the same album if there's a choice.
 
@@ -72,7 +76,10 @@ song if the description gives one.
 - Live titles are messy ("Glitter // Stockholm 2025", "grindcore neck/birdwatching"). \
 A live video only counts for a track if that song is in it.
 - Only call a channel the band's own (tier 1) if its name, or links to the \
-band's Bandcamp, website or Instagram, make it clear. Otherwise it's tier 2.
+band's Bandcamp, website or Instagram, make it clear. Otherwise it's tier 2. A channel with a different artist's name \
+is not the band's own, even if it posted their video.
+- A label's channel counts for tier 3 only if the label released this album \
+(check the description, the Bandcamp page or the catalog notes).
 - Other artists often share the name. Use the album, the genre and the Topic \
 channel to make sure it's this {artist}; leave out videos of a different band.
 - A track with nothing that fits gets no options.
@@ -87,7 +94,7 @@ SCHEMA = {
             "options": {"type": "array", "items": {
                 "type": "object",
                 "properties": {
-                    "tier": {"type": "integer", "enum": [1, 2, 3]},
+                    "tier": {"type": "integer", "enum": [1, 2, 3, 4]},
                     "video_id": {"type": "string"},
                     "start": {"type": ["string", "null"], "description": "Where the song starts, like 14:05"},
                     "note": {"type": "string"},

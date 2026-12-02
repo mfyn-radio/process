@@ -168,6 +168,7 @@ LIBRARY = {
     "topicskimp1": {"artist": "skimp", "title": "Birdwatching", "channel": "skimp - Topic"},
     "topicjulia1": {"artist": "Julia Set", "title": "one", "channel": "Julia Set - Topic"},
     "fullsetsk01": {"artist": "skimp", "title": "skimp full set", "channel": "skimp"},
+    "mvjulia0001": {"artist": "Julia Set", "title": "Julia Set - one (official video)", "channel": "Some Label"},
 }
 
 
@@ -176,13 +177,16 @@ def fake_judge(artist, plays, found, info):
         "skimp": [
             # Birdwatching: official listed first by Claude, but band's own and other live go first.
             {"number": 2, "options": [
-                {"tier": 3, "video_id": "topicskimp1", "start": None, "note": ""},
+                {"tier": 4, "video_id": "topicskimp1", "start": None, "note": ""},
                 {"tier": 2, "video_id": "liveskimp01", "start": None, "note": "Cool Beans 2022"},
                 {"tier": 1, "video_id": "fullsetsk01", "start": None, "note": "full set"},
                 {"tier": 2, "video_id": "invented123", "start": None, "note": "made up"}]},
             {"number": 3, "options": [{"tier": 1, "video_id": "fullsetsk01", "start": "4:10", "note": "full set"}]},
         ],
-        "Julia Set": [{"number": 4, "options": [{"tier": 3, "video_id": "topicjulia1", "start": None, "note": ""}]}],
+        # The label's music video goes before the Topic track.
+        "Julia Set": [{"number": 4, "options": [
+            {"tier": 4, "video_id": "topicjulia1", "start": None, "note": ""},
+            {"tier": 3, "video_id": "mvjulia0001", "start": None, "note": "official video, label"}]}],
     }
     return picks.get(artist, [])
 
@@ -209,7 +213,7 @@ def test_one_run_makes_the_playlist_with_every_option(tmp_path, monkeypatch):
     assert ok, summary
     assert len(yt.searches) == 7          # one live search per artist (3), one per track (4)
     # Running order, best tier first within a track, a full set once, the made-up id left out.
-    assert yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "topicjulia1"]
+    assert yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "mvjulia0001", "topicjulia1"]
     kind, body = yt.calls[0]
     assert kind == "playlist"
     assert body["snippet"]["title"] == "MFYN - November 2026 (draft)"
@@ -217,7 +221,7 @@ def test_one_run_makes_the_playlist_with_every_option(tmp_path, monkeypatch):
     assert "Julia Set: https://juliaset.bandcamp.com/album/volume-one" in body["snippet"]["description"]
     assert body["status"]["privacyStatus"] == "private"
     assert ("image", {"snippet": {"playlistId": "PL123", "type": "hero"}}) in yt.calls
-    assert "4 video(s) for 3 of 4 track(s)" in summary
+    assert "5 video(s) for 3 of 4 track(s)" in summary
 
     state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
     assert state["playlist"] == "https://www.youtube.com/playlist?list=PL123"
@@ -240,7 +244,7 @@ def test_a_stopped_run_is_topped_up_later(tmp_path, monkeypatch):
     assert not ok and "0 video(s) added, then stopped" not in summary and "then stopped" in summary
     yt.fail_after = None
     ok, summary = run_for(ep, cat, yt)
-    assert ok and yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "topicjulia1"]
+    assert ok and yt.items == ["fullsetsk01", "liveskimp01", "topicskimp1", "mvjulia0001", "topicjulia1"]
     assert len([c for c in yt.calls if c[0] == "playlist"]) == 1
     assert len(yt.searches) == 7          # not searched again
 
@@ -337,8 +341,8 @@ def test_passing_errors_are_retried_and_gone_videos_left_out(tmp_path, monkeypat
     yt.playlistItems = items
     ok, summary = run_for(ep, Catalog(), yt)
     assert ok, summary
-    assert yt.items == ["fullsetsk01", "liveskimp01", "topicjulia1"]
-    assert "3 video(s)" in summary and "1 left out" in summary
+    assert yt.items == ["fullsetsk01", "liveskimp01", "mvjulia0001", "topicjulia1"]
+    assert "4 video(s)" in summary and "1 left out" in summary
     state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
     assert state["skipped"] == ["topicskimp1"]
     ok, summary = run_for(ep, Catalog(), yt)
