@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from . import archive_cover, config, episode, flyer, google_auth, reaper, reels, runlog
 
@@ -295,18 +296,46 @@ def title(ep, number=None):
     return f"MFYN - {ep.air_date:%B %Y} (draft)"
 
 
+COVER_LIMIT = 2_000_000      # YouTube takes playlist images up to 2 MB
+
+
+def small_cover(image, out_dir, run=subprocess.run):
+    """The image as a JPEG under YouTube's 2 MB, made with ffmpeg in out_dir,
+    or None if ffmpeg isn't there or can't get it small enough."""
+    import shutil
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    out = Path(out_dir) / (image.stem + ".jpg")
+    for quality in (3, 6, 10):
+        result = run([ffmpeg, "-y", "-loglevel", "error", "-i", str(image), "-q:v", str(quality), str(out)],
+                     capture_output=True, text=True)
+        if result.returncode == 0 and out.exists() and out.stat().st_size < COVER_LIMIT:
+            return out
+    return None
+
+
 def set_cover(youtube, playlist_id, image):
-    """The playlist's image. Returns True if YouTube took it."""
+    """The playlist's image. A PNG over 2 MB is sent as a smaller JPEG copy
+    (the episode folder's file isn't touched). Returns True if YouTube took it."""
     from googleapiclient.http import MediaFileUpload
-    try:
-        youtube.playlistImages().insert(
-            part="snippet", body={"snippet": {"playlistId": playlist_id, "type": "hero"}},
-            media_body=MediaFileUpload(str(image), mimetype="image/png")).execute()
-        return True
-    except Exception as e:
-        log.warning("YouTube didn't take %s as the playlist image (%s). Add it by hand: open the playlist in "
-                    "YouTube Studio, then Edit, then the image.", image.name, e)
-        return False
+    with tempfile.TemporaryDirectory(prefix="mfyn-cover-") as tmp:
+        upload, mime = image, "image/png"
+        if image.stat().st_size >= COVER_LIMIT:
+            upload, mime = small_cover(image, tmp), "image/jpeg"
+            if upload is None:
+                log.warning("%s is over 2 MB, YouTube's limit, and ffmpeg couldn't make a smaller copy. Add it "
+                            "by hand: open the playlist in YouTube Studio, then Edit, then the image.", image.name)
+                return False
+        try:
+            youtube.playlistImages().insert(
+                part="snippet", body={"snippet": {"playlistId": playlist_id, "type": "hero"}},
+                media_body=MediaFileUpload(str(upload), mimetype=mime)).execute()
+            return True
+        except Exception as e:
+            log.warning("YouTube didn't take %s as the playlist image (%s). Add it by hand: open the playlist in "
+                        "YouTube Studio, then Edit, then the image.", image.name, e)
+            return False
 
 
 def description(ep, state):

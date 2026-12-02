@@ -1,3 +1,4 @@
+import pathlib
 import datetime
 import json
 import types
@@ -369,3 +370,18 @@ def test_cover_is_set_on_a_later_run_if_the_first_stopped_early(tmp_path, monkey
     yt.fail_after = None
     ok, _ = run_for(ep, Catalog(), yt)
     assert ok and any(c[0] == "image" for c in yt.calls)
+
+
+def test_a_big_cover_is_sent_as_a_smaller_jpeg(tmp_path, monkeypatch):
+    big = tmp_path / "MFYN_tracklist_04.png"
+    big.write_bytes(b"x" * (playlist.COVER_LIMIT + 1))
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+
+    def fake_ffmpeg(cmd, **kw):
+        quality = int(cmd[cmd.index("-q:v") + 1])
+        # quality 3 is still too big, 6 fits
+        (pathlib.Path(cmd[-1])).write_bytes(b"j" * (playlist.COVER_LIMIT + 10 if quality == 3 else 1000))
+        return types.SimpleNamespace(returncode=0)
+    out = playlist.small_cover(big, tmp_path, run=fake_ffmpeg)
+    assert out.suffix == ".jpg" and out.stat().st_size == 1000
+    assert big.stat().st_size == playlist.COVER_LIMIT + 1     # the original isn't touched
