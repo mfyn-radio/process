@@ -6,6 +6,8 @@ playlist?". It also runs on its own:
     python -m intake.playlist                  # the newest episode in MFYN_Show_Archive
     python -m intake.playlist --episode NAME   # the episode whose folder name contains NAME
     python -m intake.playlist --setup          # one time: sign in to MFYN's YouTube channel
+    python -m intake.playlist --episode NAME --search-again
+                                               # search again for tracks that got no video
 
 The running order comes from the episode's Reaper project (intake.reaper).
 For every track it searches YouTube, and Claude Code on the PC (`claude -p`)
@@ -252,11 +254,9 @@ def bandcamp_link(cat, artist, album):
         return ""
 
 
-def plan(ep, plays, youtube, cat, judge=ask_claude, say=print):
-    """Search and pick. Returns the plan: one entry per track with its options,
-    and the video ids for the playlist in running order, each once (a full-set
-    video goes in at the first track it covers)."""
-    numbered = list(enumerate(plays, 1))
+def pick(numbered, youtube, cat, judge=ask_claude, say=print):
+    """{track number: [option, ...]} for numbered plays [(n, play), ...]:
+    one round of searches and one judgement per artist."""
     by_artist = {}
     for n, play in numbered:
         by_artist.setdefault(play.artist.casefold(), []).append((n, play))
@@ -272,14 +272,27 @@ def plan(ep, plays, youtube, cat, judge=ask_claude, say=print):
             except Exception as e:
                 log.warning("Couldn't pick videos for %s: %s", artist, e)
         options.update(options_for(group, picks, found))
+    return options
+
+
+def as_options(opts):
+    """Options as kept in the state file."""
+    return [{"tier": o["tier"], "kind": TIERS[o["tier"]], "video": o["video_id"],
+             "link": link(o["video_id"], o.get("start")), "title": o["title"],
+             "channel": o["channel"], "note": o.get("note", "")} for o in opts]
+
+
+def plan(ep, plays, youtube, cat, judge=ask_claude, say=print):
+    """Search and pick. Returns the plan: one entry per track with its options,
+    and the video ids for the playlist in running order, each once (a full-set
+    video goes in at the first track it covers)."""
+    numbered = list(enumerate(plays, 1))
+    options = pick(numbered, youtube, cat, judge, say)
     tracks, videos_in_order = [], []
     for n, play in numbered:
         opts = options.get(n, [])
         tracks.append({"number": n, "artist": play.artist, "title": play.title, "album": play.album,
-                       "bandcamp": bandcamp_link(cat, play.artist, play.album),
-                       "options": [{"tier": o["tier"], "kind": TIERS[o["tier"]], "video": o["video_id"],
-                                    "link": link(o["video_id"], o.get("start")), "title": o["title"],
-                                    "channel": o["channel"], "note": o.get("note", "")} for o in opts]})
+                       "bandcamp": bandcamp_link(cat, play.artist, play.album), "options": as_options(opts)})
         for o in opts:
             if o["video_id"] not in videos_in_order:
                 videos_in_order.append(o["video_id"])
@@ -381,14 +394,16 @@ def _reason(e):
         return ""
 
 
-def insert_item(youtube, playlist_id, vid, sleep=None):
-    """Add one video, retrying YouTube's passing errors (409 "operation was
-    aborted", 5xx). Other errors are raised."""
+def insert_item(youtube, playlist_id, vid, sleep=None, position=None):
+    """Add one video (at the end, or at position), retrying YouTube's passing
+    errors (409 "operation was aborted", 5xx). Other errors are raised."""
     sleep = sleep or time.sleep
+    snippet = {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}
+    if position is not None:
+        snippet["position"] = position
     for wait in RETRY_WAITS + (None,):
         try:
-            return youtube.playlistItems().insert(part="snippet", body={"snippet": {
-                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}).execute()
+            return youtube.playlistItems().insert(part="snippet", body={"snippet": snippet}).execute()
         except Exception as e:
             if wait is None or _status(e) not in RETRY_STATUSES:
                 raise
@@ -450,6 +465,96 @@ def create(ep, state, youtube, number, path, sleep=None):
                   f"{len(state['tracks'])} track(s){skipped}{cover_note}")
 
 
+def playlist_videos(youtube, playlist_id):
+    """The video ids in the playlist now, in order (1 unit per 50)."""
+    ids, token = [], None
+    while True:
+        reply = youtube.playlistItems().list(part="snippet", playlistId=playlist_id, maxResults=50,
+                                             pageToken=token).execute()
+        ids += [i["snippet"]["resourceId"]["videoId"] for i in reply.get("items", [])]
+        token = reply.get("nextPageToken")
+        if not token:
+            return ids
+
+
+def first_track(state):
+    """{video id: the first track it's an option for}."""
+    first = {}
+    for t in state["tracks"]:
+        for o in t["options"]:
+            first.setdefault(o["video"], t["number"])
+    return first
+
+
+def place_for(current, number, first):
+    """Where a new video for track number goes: after the last video in the
+    playlist that belongs to this track or an earlier one. A video the
+    playlist doesn't know (added by hand) counts with the one before it."""
+    place, track = 0, 0
+    for i, vid in enumerate(current):
+        track = first.get(vid, track)
+        if track <= number:
+            place = i + 1
+    return place
+
+
+def search_again(ep, state, youtube, cat, path, judge=ask_claude, say=print, sleep=None):
+    """Search again for the tracks that got no video, and add what's found to
+    the playlist at its place in the running order. Videos already planned
+    are never added again, so what you removed stays removed. Returns
+    (ok, summary)."""
+    sleep = sleep or time.sleep
+    empty = [t for t in state["tracks"] if not t["options"]]
+    if not empty:
+        return True, f"every track already has a video: {state['playlist']}"
+    say(f"\nSearching again for {len(empty)} track(s) with no video.")
+    numbered = [(t["number"], reaper.Play(0.0, t["artist"], t["title"], t.get("album", ""))) for t in empty]
+    options = pick(numbered, youtube, cat, judge, say)
+    known = set(state["planned"]) | set(state["added"]) | set(state.get("skipped", []))
+    new = []
+    for t in empty:
+        t["options"] = as_options(options.get(t["number"], []))
+        for o in t["options"]:
+            if o["video"] not in known and o["video"] not in new:
+                new.append(o["video"])
+    save(path, state)
+    report({"tracks": empty})
+    found = sum(1 for t in empty if t["options"])
+    if not new:
+        return True, f"{state['playlist']}: nothing new found for {len(empty)} track(s)"
+    playlist_id = playlist_id_from(state["playlist"])
+    try:
+        current = playlist_videos(youtube, playlist_id)
+    except Exception as e:
+        log.warning("Couldn't read the playlist (%s), so new videos go at the end.", e)
+        current = None
+    first = first_track(state)
+    state.setdefault("skipped", [])
+    added = 0
+    for vid in new:
+        state["planned"].append(vid)
+        position = place_for(current, first[vid], first) if current is not None else None
+        try:
+            insert_item(youtube, playlist_id, vid, sleep, position)
+        except Exception as e:
+            if _status(e) in (403, 404) and "quota" not in _reason(e).casefold() and "quota" not in str(e).casefold():
+                log.warning("Left out %s: YouTube won't add it (%s).", vid, e)
+                state["skipped"].append(vid)
+                save(path, state)
+                continue
+            save(path, state)
+            log.error("Couldn't add %s to the playlist: %s. Run again later (without --search-again) to add "
+                      "the rest.", vid, e)
+            return False, f"{state['playlist']}: {added} new video(s) added, then stopped: {e}"
+        state["added"].append(vid)
+        if current is not None:
+            current.insert(position, vid)
+        save(path, state)
+        added += 1
+        sleep(0.5)
+    return True, f"{state['playlist']}: {added} new video(s) for {found} of {len(empty)} track(s) that had none"
+
+
 # --- The step --------------------------------------------------------------
 
 def episode_number(ep):
@@ -471,9 +576,10 @@ def open_services():
     return cat, youtube
 
 
-def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_claude):
+def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_claude, again=False):
     """Make the episode's YouTube playlist with every option per track, for
-    you to prune. Returns (ok, summary)."""
+    you to prune. With again, search again for the tracks of a made playlist
+    that got no video. Returns (ok, summary)."""
     if youtube is None:
         try:
             cat, youtube = open_services()
@@ -483,6 +589,13 @@ def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_clau
     number = episode_number(ep)
     path = state_path(ep, number)
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if again:
+        if not (state and state.get("playlist")):
+            log.error("There's no playlist for this episode yet. Run without --search-again first.")
+            return False, "no playlist yet to search again for"
+        ok, summary = search_again(ep, state, youtube, cat, path, judge, say)
+        (log.info if ok else log.error)("YouTube playlist: %s", summary)
+        return ok, summary
     if state and state.get("playlist") and all(v in state["added"] or v in state.get("skipped", [])
                                                 for v in state["planned"]):
         log.info("The playlist is already made: %s", state["playlist"])
@@ -524,6 +637,8 @@ def _main(argv, ask, run):
     parser.add_argument("--episode", help="the episode whose folder name contains this")
     parser.add_argument("--setup", nargs="?", const="", metavar="CLIENT_JSON",
                         help="sign in to MFYN's YouTube channel (one time)")
+    parser.add_argument("--search-again", action="store_true",
+                        help="search again for the tracks of a made playlist that got no video")
     args = parser.parse_args(argv)
     reels.setup_logging(config.PLAYLIST_LOG_FILE)
     if args.setup is not None:
@@ -539,7 +654,7 @@ def _main(argv, ask, run):
         log.error("No episode folder (named like 5_11_2026- Episode Name) found in %s", config.SHOW_ARCHIVE_DIR)
         return 1
     log.info("Episode: %s", ep.folder.name)
-    ok, summary = for_episode(ep, ask=ask)
+    ok, summary = for_episode(ep, ask=ask, again=args.search_again)
     run.summary = summary
     run.add(ep.folder.name, runlog.OK if ok else runlog.FAILED, summary)
     return 0 if ok else 1

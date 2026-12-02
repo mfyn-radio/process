@@ -130,6 +130,7 @@ class FakeYouTube:
     def __init__(self, library):
         self.library, self.searches, self.calls, self.items = library, [], [], []
         self.fail_after = None
+        self.positions = {}
 
     def search(self):
         def list_(part, q, type, maxResults):
@@ -156,8 +157,15 @@ class FakeYouTube:
                 def boom():
                     raise RuntimeError("quotaExceeded")
                 return Call(boom)
-            return Call(lambda: self.items.append(vid) or {}, self.calls, ("item", vid))
-        return types.SimpleNamespace(insert=insert)
+            position = body["snippet"].get("position")
+            if position is not None:
+                self.positions[vid] = position
+            put = (lambda: self.items.append(vid)) if position is None else (lambda: self.items.insert(position, vid))
+            return Call(lambda: put() or {}, self.calls, ("item", vid))
+
+        def list_(part, playlistId, maxResults, pageToken=None):
+            return Call({"items": [{"snippet": {"resourceId": {"videoId": v}}} for v in self.items]})
+        return types.SimpleNamespace(insert=insert, list=list_)
 
     def playlistImages(self):
         return types.SimpleNamespace(insert=lambda part, body, media_body: Call({}, self.calls, ("image", body)))
@@ -389,3 +397,44 @@ def test_a_big_cover_is_sent_as_a_smaller_jpeg(tmp_path, monkeypatch):
     out = playlist.small_cover(big, tmp_path, run=fake_ffmpeg)
     assert out.suffix == ".jpg" and out.stat().st_size == 1000
     assert big.stat().st_size == playlist.COVER_LIMIT + 1     # the original isn't touched
+
+
+def test_search_again_fills_tracks_with_no_video_in_place(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    cat, yt = Catalog(), FakeYouTube(LIBRARY)
+    ok, _ = run_for(ep, cat, yt)
+    assert ok
+    # You removed the band's own full set on YouTube; it must not come back.
+    yt.items.remove("fullsetsk01")
+    # A video of ALIEN DINER (track 1) turns up now.
+    yt.library["alienmv0001"] = {"artist": "ALIEN DINER", "title": "snake obamna (video)", "channel": "ALIEN DINER"}
+
+    def judge(artist, plays, found, info):
+        if artist == "ALIEN DINER":
+            return [{"number": 1, "options": [{"tier": 3, "video_id": "alienmv0001", "start": None, "note": "video"}]}]
+        return fake_judge(artist, plays, found, info)
+
+    searches = len(yt.searches)
+    ok, summary = playlist.for_episode(ep, ask=lambda q: "", say=lambda *a: None, cat=cat, youtube=yt,
+                                       judge=judge, again=True)
+    assert ok, summary
+    assert "1 new video(s) for 1 of 1 track(s)" in summary
+    assert len(yt.searches) == searches + 2        # only ALIEN DINER: live search + its one track
+    assert yt.positions["alienmv0001"] == 0        # first in the running order
+    assert yt.items == ["alienmv0001", "liveskimp01", "topicskimp1", "mvjulia0001", "topicjulia1"]
+    state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
+    assert state["tracks"][0]["options"][0]["video"] == "alienmv0001"
+    assert "alienmv0001" in state["added"]
+
+    # Again: every track has a video now, nothing is searched.
+    ok, summary = playlist.for_episode(ep, ask=lambda q: "", say=lambda *a: None, cat=cat, youtube=yt,
+                                       judge=judge, again=True)
+    assert ok and summary.startswith("every track already has a video")
+    assert len(yt.searches) == searches + 2
+
+
+def test_place_for_keeps_running_order():
+    first = {"a": 1, "b": 2, "c": 4}
+    assert playlist.place_for(["a", "b", "c"], 3, first) == 2
+    assert playlist.place_for(["a", "mine", "c"], 3, first) == 2     # a hand-added video stays with "a"
+    assert playlist.place_for(["c"], 1, first) == 0
