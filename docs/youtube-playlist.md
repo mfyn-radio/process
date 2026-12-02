@@ -48,7 +48,9 @@ for each track. You prune it on YouTube.
    video that is this song by this band (up to 4), best first:
    1. a live video on the **band's own channel**;
    2. a live video by **someone else** (a fan, a venue);
-   3. the **official track** on YouTube Music (the `Artist - Topic` upload).
+   3. a **studio video by the band or their label** (a music video, official
+      audio, a lyric video);
+   4. the **official track** on YouTube Music (the `Artist - Topic` upload).
 
    A full-set video counts for every song in it, and goes in the playlist once,
    at the first track it covers. Claude only picks from the search results, and
@@ -58,7 +60,7 @@ for each track. You prune it on YouTube.
    - **Title:** `MFYN - November 2026 (draft)`, the month and year the
      episode aired.
    - **Videos:** every option, in running order: for each track its band's
-     own live video, then other live videos, then the official track.
+     own live video, then other live videos, then the band or label upload, then the official track.
    - **Description:** the episode, then each band with their Bandcamp link
      (from the MFYN Catalog).
    - **Image:** `MFYN_tracklist_NN.png` from the episode folder. If YouTube

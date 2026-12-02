@@ -12,7 +12,9 @@ For every track it searches YouTube, and Claude Code on the PC (`claude -p`)
 picks every video that is this song by this band, best first:
   1. a live video on the band's own channel,
   2. a live video by someone else (a fan, a venue),
-  3. the official track on YouTube Music (the "Artist - Topic" upload).
+  3. a studio video posted by the band or their label (a music video,
+     official audio, a lyric video),
+  4. the official track on YouTube Music (the "Artist - Topic" upload).
 It then makes the playlist straight away, private, as "MFYN - December 2026
 (draft)", with all of them in
 running order, each band's Bandcamp link in the description and the
@@ -32,12 +34,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from . import archive_cover, config, episode, flyer, google_auth, reaper, reels, runlog
 
 log = logging.getLogger("playlist")
 
-TIERS = {1: "band's own live", 2: "someone else's live", 3: "official track"}
+TIERS = {1: "band's own live", 2: "someone else's live", 3: "band or label upload", 4: "official track"}
 VIDEO_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
 
 PROMPT = """You're helping Music for Your Neighbors (MFYN), an independent radio show \
@@ -58,7 +61,9 @@ For every numbered track, list every candidate video that is this song by this \
 band, best first, at most {most} per track, and give each a tier:
 1. A live video on the band's own YouTube channel.
 2. A live video by someone else: a fan, a venue, a festival, a live session channel.
-3. The official recording on YouTube Music: the upload by the "{artist} - Topic" \
+3. A studio video posted by the band or their record label: a music video, \
+official audio, a visualizer or a lyric video. Not re-uploads by strangers.
+4. The official recording on YouTube Music: the upload by the "{artist} - Topic" \
 channel (its description says "Provided to YouTube by"). At most one of these, \
 from the same album if there's a choice.
 
@@ -71,7 +76,10 @@ song if the description gives one.
 - Live titles are messy ("Glitter // Stockholm 2025", "grindcore neck/birdwatching"). \
 A live video only counts for a track if that song is in it.
 - Only call a channel the band's own (tier 1) if its name, or links to the \
-band's Bandcamp, website or Instagram, make it clear. Otherwise it's tier 2.
+band's Bandcamp, website or Instagram, make it clear. Otherwise it's tier 2. A channel with a different artist's name \
+is not the band's own, even if it posted their video.
+- A label's channel counts for tier 3 only if the label released this album \
+(check the description, the Bandcamp page or the catalog notes).
 - Other artists often share the name. Use the album, the genre and the Topic \
 channel to make sure it's this {artist}; leave out videos of a different band.
 - A track with nothing that fits gets no options.
@@ -86,7 +94,7 @@ SCHEMA = {
             "options": {"type": "array", "items": {
                 "type": "object",
                 "properties": {
-                    "tier": {"type": "integer", "enum": [1, 2, 3]},
+                    "tier": {"type": "integer", "enum": [1, 2, 3, 4]},
                     "video_id": {"type": "string"},
                     "start": {"type": ["string", "null"], "description": "Where the song starts, like 14:05"},
                     "note": {"type": "string"},
@@ -295,18 +303,46 @@ def title(ep, number=None):
     return f"MFYN - {ep.air_date:%B %Y} (draft)"
 
 
+COVER_LIMIT = 2_000_000      # YouTube takes playlist images up to 2 MB
+
+
+def small_cover(image, out_dir, run=subprocess.run):
+    """The image as a JPEG under YouTube's 2 MB, made with ffmpeg in out_dir,
+    or None if ffmpeg isn't there or can't get it small enough."""
+    import shutil
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    out = Path(out_dir) / (image.stem + ".jpg")
+    for quality in (3, 6, 10):
+        result = run([ffmpeg, "-y", "-loglevel", "error", "-i", str(image), "-q:v", str(quality), str(out)],
+                     capture_output=True, text=True)
+        if result.returncode == 0 and out.exists() and out.stat().st_size < COVER_LIMIT:
+            return out
+    return None
+
+
 def set_cover(youtube, playlist_id, image):
-    """The playlist's image. Returns True if YouTube took it."""
+    """The playlist's image. A PNG over 2 MB is sent as a smaller JPEG copy
+    (the episode folder's file isn't touched). Returns True if YouTube took it."""
     from googleapiclient.http import MediaFileUpload
-    try:
-        youtube.playlistImages().insert(
-            part="snippet", body={"snippet": {"playlistId": playlist_id, "type": "hero"}},
-            media_body=MediaFileUpload(str(image), mimetype="image/png")).execute()
-        return True
-    except Exception as e:
-        log.warning("YouTube didn't take %s as the playlist image (%s). Add it by hand: open the playlist in "
-                    "YouTube Studio, then Edit, then the image.", image.name, e)
-        return False
+    with tempfile.TemporaryDirectory(prefix="mfyn-cover-") as tmp:
+        upload, mime = image, "image/png"
+        if image.stat().st_size >= COVER_LIMIT:
+            upload, mime = small_cover(image, tmp), "image/jpeg"
+            if upload is None:
+                log.warning("%s is over 2 MB, YouTube's limit, and ffmpeg couldn't make a smaller copy. Add it "
+                            "by hand: open the playlist in YouTube Studio, then Edit, then the image.", image.name)
+                return False
+        try:
+            youtube.playlistImages().insert(
+                part="snippet", body={"snippet": {"playlistId": playlist_id, "type": "hero"}},
+                media_body=MediaFileUpload(str(upload), mimetype=mime)).execute()
+            return True
+        except Exception as e:
+            log.warning("YouTube didn't take %s as the playlist image (%s). Add it by hand: open the playlist in "
+                        "YouTube Studio, then Edit, then the image.", image.name, e)
+            return False
 
 
 def description(ep, state):
