@@ -25,8 +25,10 @@ A sub-script of [Make Episode Content](02a-make-episode-content.md), which asks
 One run makes the playlist straight away, private, with every good option
 for each track. You prune it on YouTube.
 
-1. **Running order.** It reads the Reaper project whose name starts with the
-   air date (`20261105_…`), so a stray `no.rpp` is ignored. Every item goes in
+1. **Running order.** It reads the Reaper project named after the month
+   (Build Show's `2026_December.rpp`) or starting with the air date
+   (`20261105_…`), so a stray `no.rpp` is ignored. Build Show's `Voice over` and
+   `Music bed` tracks are skipped too. Every item goes in
    order of its position; the `voice` track and muted items are left out, and a
    track split into several items counts once. The project is used, not the
    `Tracks` folder, because tracks played straight from `MFYN_Library` aren't in
@@ -118,7 +120,7 @@ Episode Content carries on.
 | Message | What to do |
 |---|---|
 | `not signed in to YouTube` | Do [Setting it up](#setting-it-up), step 3 (and steps 1 and 2 if not done) |
-| `No Reaper project … found` | The episode folder needs its `.rpp`, named starting with the air date like `20261105_…` (or be the only `.rpp` there) |
+| `No Reaper project … found` | The episode folder needs its `.rpp`, named like Build Show's `2026_December.rpp` or starting with the air date like `20261105_…` (or be the only `.rpp` there) |
 | `YouTube search for … failed` | Usually the daily quota (it resets at 09:00 Amsterdam time). Delete the playlist and the episode's `MFYN_playlist_NN.json`, and run again tomorrow |
 | `Couldn't pick videos for …` | Claude Code failed for that artist, so their tracks have no videos. Add them by hand on YouTube |
 | `Couldn't add … to the playlist` | Run again later; it adds the rest to the same playlist |

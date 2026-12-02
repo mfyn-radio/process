@@ -408,8 +408,8 @@ def for_episode(ep, ask=input, say=print, cat=None, youtube=None, judge=ask_clau
     if state is None:
         plays = reaper.running_order(ep)
         if not plays:
-            log.error("No Reaper project (.rpp named like %s_...) with tracks found in %s.",
-                      f"{ep.air_date:%Y%m%d}", ep.folder)
+            log.error("No Reaper project (.rpp named like %s_... or %s.rpp) with tracks found in %s.",
+                      f"{ep.air_date:%Y%m%d}", f"{ep.air_date:%Y_%B}", ep.folder)
             return False, "no running order: Reaper project not found"
         say(f"\nRunning order from the Reaper project: {len(plays)} track(s).")
         state = plan(ep, plays, youtube, cat, judge, say)

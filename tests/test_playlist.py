@@ -294,3 +294,10 @@ def test_youtube_has_its_own_sign_in(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
     with pytest.raises(SystemExit, match="python -m intake.playlist --setup"):
         google_auth.youtube_credentials()
+
+
+def test_build_shows_project_name_is_found(tmp_path, monkeypatch):
+    ep = make_episode(tmp_path, monkeypatch)
+    (ep.folder / "20261105_Music_For_Your_Neighbors-Skramz-ish.rpp").rename(ep.folder / "2026_November.rpp")
+    (ep.folder / "other.rpp").write_text("<REAPER_PROJECT\n>\n")
+    assert reaper.project_for(ep).name == "2026_November.rpp"
