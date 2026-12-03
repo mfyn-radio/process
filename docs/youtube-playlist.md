@@ -61,7 +61,7 @@ for each track. You prune it on YouTube.
      episode aired.
    - **Videos:** every option, in running order: for each track its band's
      own live video, then other live videos, then the band or label upload, then the official track.
-   - **Description:** "Music for Your Neighbors track list aired 3 December
+   - **Description:** "Music for Your Neighbors tracklist aired 3 December
      2026, broadcasted from the independent Radio Worm in Rotterdam, NL.",
      then `808 - VIDEO NOT FOUND` with each track no video was found for and
      its Bandcamp link (from the MFYN Catalog).
