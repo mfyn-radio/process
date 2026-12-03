@@ -359,16 +359,28 @@ def set_cover(youtube, playlist_id, image):
 
 
 def description(ep, state):
-    lines = [f"Music for Your Neighbors, the independent radio show from Rotterdam, aired "
-             f"{archive_cover.cover_date(ep.air_date)}. The episode's music, live where we could find it.",
-             "", "Support the bands on Bandcamp:"]
-    seen = set()
+    """The playlist's description: the episode, then "808 - VIDEO NOT FOUND"
+    with every track no video was found for, and its Bandcamp link. You
+    delete the lines for the ones you find yourself."""
+    lines = [f"Music for Your Neighbors track list aired {archive_cover.cover_date(ep.air_date)}, broadcasted "
+             f"from the independent Radio Worm in Rotterdam, NL.", "", "808 - VIDEO NOT FOUND"]
     for t in state["tracks"]:
-        if t["artist"].casefold() in seen:
-            continue
-        seen.add(t["artist"].casefold())
-        lines.append(f"{t['artist']}: {t['bandcamp']}" if t["bandcamp"] else t["artist"])
+        if not t["options"]:
+            name = f"{t['artist']} - {t['title']}"
+            lines.append(f"{name}: {t['bandcamp']}" if t.get("bandcamp") else name)
     return "\n".join(lines).replace("<", "").replace(">", "")[:5000]
+
+
+def update_description(youtube, ep, state):
+    """Write the description again (after a search again), keeping the
+    playlist's title as it is on YouTube now."""
+    playlist_id = playlist_id_from(state["playlist"])
+    found = youtube.playlists().list(part="snippet", id=playlist_id).execute().get("items", [])
+    if not found:
+        log.warning("Couldn't read the playlist, so its description wasn't updated.")
+        return
+    youtube.playlists().update(part="snippet", body={"id": playlist_id, "snippet": {
+        "title": found[0]["snippet"]["title"], "description": description(ep, state)}}).execute()
 
 
 def state_path(ep, number):
@@ -520,6 +532,11 @@ def search_again(ep, state, youtube, cat, path, judge=ask_claude, say=print, sle
     save(path, state)
     report({"tracks": empty})
     found = sum(1 for t in empty if t["options"])
+    if found:
+        try:
+            update_description(youtube, ep, state)
+        except Exception as e:
+            log.warning("Couldn't update the playlist's description: %s", e)
     if not new:
         return True, f"{state['playlist']}: nothing new found for {len(empty)} track(s)"
     playlist_id = playlist_id_from(state["playlist"])

@@ -3,8 +3,8 @@
 Each episode as a playlist on MFYN's YouTube channel, made of the bands' own
 videos where they exist. It's the **Listen** slide of the episode's Instagram
 Highlight; the Bandcamp playlist is the **Support** slide. People who won't
-stream on Bandcamp can listen here, and the description sends them to each
-band's Bandcamp. (Re-uploading the whole episode was ruled out: Content ID
+stream on Bandcamp can listen here, and the description links to Bandcamp
+for the tracks that aren't on YouTube. (Re-uploading the whole episode was ruled out: Content ID
 would claim parts of it, and the bands' own uploads pay the bands.)
 
 A sub-script of [Make Episode Content](02a-make-episode-content.md), which asks
@@ -61,8 +61,10 @@ for each track. You prune it on YouTube.
      episode aired.
    - **Videos:** every option, in running order: for each track its band's
      own live video, then other live videos, then the band or label upload, then the official track.
-   - **Description:** the episode, then each band with their Bandcamp link
-     (from the MFYN Catalog).
+   - **Description:** "Music for Your Neighbors track list aired 3 December
+     2026, broadcasted from the independent Radio Worm in Rotterdam, NL.",
+     then `808 - VIDEO NOT FOUND` with each track no video was found for and
+     its Bandcamp link (from the MFYN Catalog).
    - **Image:** `MFYN_tracklist_NN.png` from the episode folder. If YouTube
      doesn't accept it, the run says so: add it by hand in YouTube Studio.
 
@@ -72,7 +74,8 @@ for each track. You prune it on YouTube.
 ### Your part
 
 On YouTube, open the playlist, remove the videos you don't want, and add any
-you found yourself. When it's ready, rename it if you like and set it to
+you found yourself. In the description, delete the `808 - VIDEO NOT FOUND`
+lines for the tracks you found a video for. When it's ready, rename it if you like and set it to
 **Public**: its link is the one for the Instagram Story's link sticker.
 
 **Re-running is safe.** `MFYN_playlist_NN.json` in the episode folder keeps
@@ -85,7 +88,9 @@ searching again. To start over, delete the playlist on YouTube and the
 **Searching again for tracks with no video.** `--search-again` searches only
 for the tracks that got no video, and adds what it finds at that track's
 place in the running order. A video that was in the playlist before is never
-added again, so what you removed stays removed. Each searched track costs
+added again, so what you removed stays removed. If it finds something, it
+writes the description again with the shorter not-found list (keeping your
+playlist title), so run it before you edit the description. Each searched track costs
 about 200 of the 10,000 daily quota units.
 
 ## Running it
