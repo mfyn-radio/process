@@ -362,7 +362,7 @@ def description(ep, state):
     """The playlist's description: the episode, then "808 - VIDEO NOT FOUND"
     with every track no video was found for, and its Bandcamp link. You
     delete the lines for the ones you find yourself."""
-    lines = [f"Music for Your Neighbors track list aired {archive_cover.cover_date(ep.air_date)}, broadcasted "
+    lines = [f"Music for Your Neighbors tracklist aired {archive_cover.cover_date(ep.air_date)}, broadcasted "
              f"from the independent Radio Worm in Rotterdam, NL.", "", "808 - VIDEO NOT FOUND"]
     for t in state["tracks"]:
         if not t["options"]:

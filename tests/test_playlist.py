@@ -230,7 +230,7 @@ def test_one_run_makes_the_playlist_with_every_option(tmp_path, monkeypatch):
     assert kind == "playlist"
     assert body["snippet"]["title"] == "MFYN - November 2026 (draft)"
     assert body["snippet"]["description"] == (
-        "Music for Your Neighbors track list aired 5 November 2026, broadcasted from the independent Radio Worm "
+        "Music for Your Neighbors tracklist aired 5 November 2026, broadcasted from the independent Radio Worm "
         "in Rotterdam, NL.\n\n808 - VIDEO NOT FOUND\nALIEN DINER - snake obamna: https://aliendiner.bandcamp.com")
     assert body["status"]["privacyStatus"] == "private"
     assert ("image", {"snippet": {"playlistId": "PL123", "type": "hero"}}) in yt.calls
