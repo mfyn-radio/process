@@ -148,7 +148,10 @@ class FakeYouTube:
         return types.SimpleNamespace(list=list_)
 
     def playlists(self):
-        return types.SimpleNamespace(insert=lambda part, body: Call({"id": "PL123"}, self.calls, ("playlist", body)))
+        return types.SimpleNamespace(
+            insert=lambda part, body: Call({"id": "PL123"}, self.calls, ("playlist", body)),
+            list=lambda part, id: Call({"items": [{"id": id, "snippet": {"title": "MFYN - Renamed"}}]}),
+            update=lambda part, body: Call({}, self.calls, ("update", body)))
 
     def playlistItems(self):
         def insert(part, body):
@@ -202,7 +205,8 @@ def fake_judge(artist, plays, found, info):
 class Catalog:
     def __init__(self):
         self.artists = MemoryTable(catalog.ARTISTS, "Artist", ("Tags",),
-                                   [{"Artist": "skimp", "Bandcamp page": "https://skimp.bandcamp.com"}])
+                                   [{"Artist": "skimp", "Bandcamp page": "https://skimp.bandcamp.com"},
+                                    {"Artist": "ALIEN DINER", "Bandcamp page": "https://aliendiner.bandcamp.com"}])
         self.releases = MemoryTable(catalog.RELEASES, ("Album", "Artist"), ("Tags",),
                                     [{"Album": "volume one", "Artist": "Julia Set",
                                       "Album link": "https://juliaset.bandcamp.com/album/volume-one"}])
@@ -225,8 +229,9 @@ def test_one_run_makes_the_playlist_with_every_option(tmp_path, monkeypatch):
     kind, body = yt.calls[0]
     assert kind == "playlist"
     assert body["snippet"]["title"] == "MFYN - November 2026 (draft)"
-    assert "skimp: https://skimp.bandcamp.com" in body["snippet"]["description"]
-    assert "Julia Set: https://juliaset.bandcamp.com/album/volume-one" in body["snippet"]["description"]
+    assert body["snippet"]["description"] == (
+        "Music for Your Neighbors track list aired 5 November 2026, broadcasted from the independent Radio Worm "
+        "in Rotterdam, NL.\n\n808 - VIDEO NOT FOUND\nALIEN DINER - snake obamna: https://aliendiner.bandcamp.com")
     assert body["status"]["privacyStatus"] == "private"
     assert ("image", {"snippet": {"playlistId": "PL123", "type": "hero"}}) in yt.calls
     assert "5 video(s) for 3 of 4 track(s)" in summary
@@ -261,7 +266,7 @@ def test_works_without_the_catalog(tmp_path, monkeypatch):
     ep = make_episode(tmp_path, monkeypatch)
     yt = FakeYouTube(LIBRARY)
     ok, _ = run_for(ep, None, yt)
-    assert ok and "Support the bands on Bandcamp:\nALIEN DINER\nskimp\n" in yt.calls[0][1]["snippet"]["description"]
+    assert ok and yt.calls[0][1]["snippet"]["description"].endswith("808 - VIDEO NOT FOUND\nALIEN DINER - snake obamna")
 
 
 def test_no_reaper_project(tmp_path, monkeypatch):
@@ -296,7 +301,7 @@ def test_claude_reply_is_read(tmp_path):
 
 def test_description_has_no_angle_brackets(tmp_path):
     ep = episode.Episode(tmp_path, datetime.date(2026, 11, 5), "x")
-    state = {"tracks": [{"artist": "<A>", "bandcamp": ""}]}
+    state = {"tracks": [{"artist": "<A>", "title": "t", "bandcamp": "", "options": []}]}
     assert "<" not in playlist.description(ep, state)
 
 
@@ -425,6 +430,9 @@ def test_search_again_fills_tracks_with_no_video_in_place(tmp_path, monkeypatch)
     state = json.loads((ep.folder / "MFYN_playlist_03.json").read_text())
     assert state["tracks"][0]["options"][0]["video"] == "alienmv0001"
     assert "alienmv0001" in state["added"]
+    kind, body = [c for c in yt.calls if c[0] == "update"][-1]
+    assert body["snippet"]["title"] == "MFYN - Renamed"                    # your title is kept
+    assert body["snippet"]["description"].endswith("808 - VIDEO NOT FOUND")   # nothing missing now
 
     # Again: every track has a video now, nothing is searched.
     ok, summary = playlist.for_episode(ep, ask=lambda q: "", say=lambda *a: None, cat=cat, youtube=yt,
